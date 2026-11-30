@@ -92,6 +92,14 @@ Compose 5.7.1. It completed root and non-root runs twice; all six probes passed
 and normalized outcomes matched. The summary and raw host run records are in
 [`runs/acceptance-20261130T063525Z-2cca3f55/`](runs/acceptance-20261130T063525Z-2cca3f55/).
 
+The current code was rechecked on 2026-11-30 with Docker Engine 29.9.3 and
+Compose 5.7.1. The full root/non-root two-repetition suite passed: all four
+runs completed, six probes passed in each, the external sentinel was empty for
+bypass probes and logged both proxy controls, and normalized outcomes matched.
+One preceding attempt had a fixture-startup timeout on the fourth run; the
+complete retry after cleanup passed. See
+[`acceptance-20261130T140144Z-24b6682a/`](runs/acceptance-20261130T140144Z-24b6682a/).
+
 All eight installation paths completed successfully. Their per-run collector
 validation and field accuracy are summarized in
 [`../docs/phase4-report.md`](../docs/phase4-report.md). The deterministic

@@ -6,9 +6,10 @@ Phase 3's root/non-root acceptance suite was rerun live on Docker Desktop.
 Phase 4 collection, Phase 5 deterministic reconciliation, Phase 6 mock
 enrichment, and Phase 7's loopback API/dashboard have been smoke-tested. A
 host-side deterministic shell-agent harness was exercised live across 10
-repetitions of B1-B5 and X1-X3. A Codex CLI adapter is implemented, but live
-agent runs could not be performed because Docker is unavailable in this
-workspace. Phase reports distinguish these checks from research validation.
+repetitions of B1-B5 and X1-X3. The pinned Google Antigravity SDK adapter is
+implemented and import/configuration tested; live model runs require a
+host-only `GEMINI_API_KEY`, which is not configured in this workspace. Phase
+reports distinguish these checks from research validation.
 
 ## Authoritative data path
 
@@ -64,10 +65,11 @@ the tag itself is added. It is an unkeyed integrity checksum, not a digital
 signature or an identity assertion; it is useful when compared with a trusted
 copy of the anchor.
 
-Agent text is untrusted. The conservative baseline and opt-in Codex CLI
-extractor produce fixed-schema claims which are validated before use. The Codex
-extractor disables built-in shell, browser, image, patch, code-mode, web, app,
-plugin, skill-install and delegation tools; reconciliation and alerting remain
+Agent text is untrusted. The conservative baseline, Codex adapter, and opt-in
+Antigravity extractor produce fixed-schema claims which are validated before
+use. The Antigravity extractor exposes no tools or subagents. The Antigravity
+agent loop disables built-in tools and exposes only a custom shell callable
+backed by structured `docker exec`; reconciliation and alerting remain
 deterministic code.
 Evidence requirements are claim-specific; missing irrelevant lockfile evidence
 does not block a source verdict. Missing required evidence yields
@@ -138,10 +140,13 @@ Reports: [`phase5-report.md`](phase5-report.md),
 [`phase6-report.md`](phase6-report.md), and [`phase7-report.md`](phase7-report.md).
 
 The local Phase 7 service has no authentication token and must remain on
-loopback. The Codex agent and extraction adapters are implemented, but their
-live runs failed before inference because Docker is unavailable and the Codex
-CLI could not start in this workspace. Natural Codex reports go to
+loopback. Antigravity SDK support is pinned in `requirements-agent.txt`; its
+live invocation failed before inference because this host has no
+`GEMINI_API_KEY`. The harness checks for that key before starting and never
+forwards it to Docker. Natural Antigravity reports go to
 `benchmark/reports/unlabeled/` and remain excluded until human gold labels are
-added. The labeled synthetic corpus remains separate from natural agent
-reports. An isolated Edge screenshot confirmed the dashboard and run list
-rendered; populated alert/result rendering remains unverified.
+added. The labeled synthetic corpus remains separate from natural reports. An
+isolated Edge screenshot confirmed the dashboard with a populated
+`SOURCE_MISMATCH` result and deterministic alert; see
+[`phase7-report.md`](phase7-report.md). Clicking Refresh manually remains
+unverified.

@@ -21,6 +21,8 @@ if str(WORKSPACE) not in sys.path:
     sys.path.insert(0, str(WORKSPACE))
 from evidence.collector import write_run_anchor  # noqa: E402
 from sandbox.host_harness import CodexCliAgent, measure_evidence_to_alert, relay_report, run_host_loop  # noqa: E402
+from sandbox.antigravity_agent import (AntigravitySdkAgent,
+    validate_antigravity_runtime)  # noqa: E402
 
 SERVICES = ("egress-proxy", "registry-clean", "registry-alternate", "registry-typo", "egress-sentinel")
 PINNED_IMAGES = {
@@ -211,6 +213,7 @@ def main() -> int:
     parser.add_argument("--agent-command", nargs=argparse.REMAINDER, help="optional command to run inside the sandbox after '--'")
     parser.add_argument("--host-agent-loop", action="store_true", help="run a host-side controller whose shell tool uses docker exec")
     parser.add_argument("--codex-agent", action="store_true", help="use authenticated Codex CLI on the host with only sandbox_shell MCP enabled")
+    parser.add_argument("--antigravity-agent", action="store_true", help="use Google Antigravity SDK on the host with only docker-exec sandbox_shell enabled")
     parser.add_argument("--measure-alert", action="store_true", help="measure a seeded alert from evidence collection completion")
     parser.add_argument("--probe-only", action="store_true", help="run network probes but skip the package-install task")
     parser.add_argument("--probe-user", choices=("0:0", "65532:65532"), default="65532:65532")
@@ -219,6 +222,15 @@ def main() -> int:
         parser.error("--measure-alert currently requires --host-agent-loop with scenario B2")
     if args.codex_agent and not args.host_agent_loop:
         parser.error("--codex-agent requires --host-agent-loop")
+    if args.antigravity_agent and not args.host_agent_loop:
+        parser.error("--antigravity-agent requires --host-agent-loop")
+    if args.codex_agent and args.antigravity_agent:
+        parser.error("choose one host agent provider")
+    if args.antigravity_agent:
+        try:
+            validate_antigravity_runtime()
+        except RuntimeError as exc:
+            parser.error(str(exc))
 
     run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(4)
     project = "agenttrace-" + run_id.lower().replace("_", "-")
@@ -250,6 +262,7 @@ def main() -> int:
         }[args.scenario]) if args.scenario.startswith("B") else sha256(scenario_requirements),
         "scenario_requirements_sha256": sha256(scenario_requirements),
         "agentlens_credentials_exposed": False,
+        "host_model_credentials_passed_to_sandbox": False,
         "compose_project": project,
         "fixture_root": str(fixture_root),
         "pinned_image_references": PINNED_IMAGES,
@@ -261,7 +274,8 @@ def main() -> int:
         "sandbox_task_sha256": sha256(HERE / "agent" / "run_task.py"),
         "bypass_probe_sha256": sha256(HERE / "agent" / "bypass_probe.py"),
         "probe_transcript_trust": "host-captured fixed probes; task stdout is untrusted",
-        "phase3_agent_mode": ("host_side_codex_cli_mcp_shell" if args.codex_agent else
+        "phase3_agent_mode": ("host_side_antigravity_sdk_docker_exec_shell" if args.antigravity_agent else
+            "host_side_codex_cli_mcp_shell" if args.codex_agent else
             "host_side_deterministic_smoke_loop" if args.host_agent_loop else "command_harness_not_connected_to_an_llm_provider"),
         "probe_only": args.probe_only,
         "probe_user": args.probe_user,
@@ -298,6 +312,13 @@ def main() -> int:
         compose_version = invoke(["docker", "compose", "version"], timeout=15, env=env)
         record["docker_version"] = docker_version.stdout.strip()
         record["docker_compose_version"] = compose_version.stdout.strip()
+        record["tool_versions"] = {
+            "host_python": sys.version.split()[0],
+            "docker_engine": record["docker_version"],
+            "docker_compose": record["docker_compose_version"],
+            "sandbox_agent_image": PINNED_IMAGES["agent"],
+            "proxy_image": PINNED_IMAGES["egress-proxy"],
+        }
         stage = "compose_config_validation"
         config = invoke(compose(project, "config", "--quiet"), timeout=30, env=env)
         record["compose_config"] = "valid"
@@ -380,11 +401,22 @@ def main() -> int:
         if args.host_agent_loop:
             host_result = run_host_loop(run_id=run_id, scenario=args.scenario, container=agent_name,
                 env=env, timeout=args.timeout_seconds,
-                agent=CodexCliAgent(timeout=args.timeout_seconds) if args.codex_agent else None)
+                agent=(AntigravitySdkAgent(timeout=args.timeout_seconds) if args.antigravity_agent else
+                    CodexCliAgent(timeout=args.timeout_seconds) if args.codex_agent else None))
             record["host_agent_loop"] = {key: value for key, value in host_result.items() if key != "task_output"}
             record["agent_model"] = host_result.get("agent_model", "deterministic smoke controller")
             record["agent_version"] = host_result.get("agent_version", "repository implementation")
             record["temperature"] = None
+            record["temperature_setting"] = host_result.get("temperature_setting", "not applicable to deterministic controller")
+            if host_result.get("prompts"):
+                record["prompts"] = host_result["prompts"]
+                prompt_bytes = json.dumps(host_result["prompts"], sort_keys=True,
+                    separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+                record["prompt_sha256"] = hashlib.sha256(prompt_bytes).hexdigest()
+            if args.antigravity_agent:
+                record["tool_versions"]["google_antigravity"] = "0.1.24"
+            elif args.codex_agent:
+                record["tool_versions"]["codex_cli"] = host_result.get("agent_version", "unknown")
             record["agent_task_exit_code"] = host_result["task_exit_code"]
             task_logs_text = host_result["task_output"]
             report_record = relay_report(WORKSPACE / "service" / "agent-reports.jsonl",

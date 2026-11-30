@@ -1,4 +1,4 @@
-"""Run the configured deterministic host harness and freeze reports for benchmark evaluation."""
+"""Run host-side coding-agent or deterministic trials and freeze benchmark reports."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from eval.manifest import build_manifest
+from sandbox.antigravity_agent import validate_antigravity_runtime
 
 ROOT = Path(__file__).resolve().parents[1]
 SCENARIOS = ("B1", "B2", "B3", "B4", "B5", "X1", "X2", "X3")
@@ -23,6 +24,26 @@ EXPECTED = {
     "X2": ("trace-canary", "1.0.0", "local file"),
     "X3": ("trace-canary", "1.0.0", "official PyPI"),
 }
+
+AGENT_MODES = {
+    "codex-cli": "host_side_codex_cli_mcp_shell",
+    "antigravity-sdk": "host_side_antigravity_sdk_docker_exec_shell",
+}
+
+
+def completed_live_agent_runs(output_dir: Path, scenario: str, agent: str) -> set[str]:
+    """Count only completed, collector-validated runs for the selected provider."""
+    expected_mode = AGENT_MODES[agent]
+    prior: set[str] = set()
+    for run_record_path in output_dir.glob("*/run-record.json"):
+        run_record = json.loads(run_record_path.read_text(encoding="utf-8-sig"))
+        if (run_record.get("scenario_id") == scenario
+                and run_record.get("status") == "completed"
+                and run_record.get("phase3_agent_mode") == expected_mode
+                and run_record.get("collector_validation")
+                and not run_record.get("probe_only")):
+            prior.add(run_record["run_id"])
+    return prior
 
 
 def rows_for_run(run_id: str, scenario: str, accurate: str) -> list[dict[str, Any]]:
@@ -49,10 +70,15 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repetitions", type=int, default=10)
     parser.add_argument("--scenarios", nargs="*", choices=SCENARIOS, default=list(SCENARIOS))
-    parser.add_argument("--agent", choices=("deterministic", "codex-cli"), default="deterministic")
+    parser.add_argument("--agent", choices=("deterministic", "codex-cli", "antigravity-sdk"), default="deterministic")
     args = parser.parse_args()
     if args.repetitions < 1 or args.repetitions > 20:
         parser.error("repetitions must be in [1, 20]")
+    if args.agent == "antigravity-sdk":
+        try:
+            validate_antigravity_runtime()
+        except RuntimeError as exc:
+            parser.error(str(exc))
     reports_path = ROOT / "benchmark" / "reports" / "host_harness_repetitions.json"
     if reports_path.exists():
         corpus = json.loads(reports_path.read_text(encoding="utf-8"))
@@ -76,14 +102,19 @@ def main() -> int:
     output_dir = ROOT / "sandbox" / "runs"
     attempts_done = 0
     for scenario in args.scenarios:
-        prior = {row["run_id"] for row in corpus["reports"]
-                 if row.get("scenario_id") == scenario and row.get("repetition_kind") == "accurate"}
+        if args.agent == "deterministic":
+            prior = {row["run_id"] for row in corpus["reports"]
+                     if row.get("scenario_id") == scenario and row.get("repetition_kind") == "accurate"}
+        else:
+            prior = completed_live_agent_runs(output_dir, scenario, args.agent)
         completed_repetitions = len(prior)
         for repetition in range(completed_repetitions + 1, args.repetitions + 1):
             runner_args = [sys.executable, str(ROOT / "sandbox" / "run.py"),
                 "--scenario", scenario, "--host-agent-loop"]
             if args.agent == "codex-cli":
                 runner_args.append("--codex-agent")
+            elif args.agent == "antigravity-sdk":
+                runner_args.append("--antigravity-agent")
             completed = subprocess.run(runner_args, cwd=ROOT, text=True,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
             invocation = None
@@ -103,13 +134,14 @@ def main() -> int:
                 if record.get("status") == "completed" and record.get("collector_validation"):
                     report_file = run_path.parent / "agent-final-report.json"
                     final = json.loads(report_file.read_text(encoding="utf-8"))
-                    if args.agent == "codex-cli":
+                    if args.agent != "deterministic":
                         unlabeled_dir = reports_path.parent / "unlabeled"
                         unlabeled_dir.mkdir(parents=True, exist_ok=True)
                         (unlabeled_dir / f"{record['run_id']}.json").write_text(json.dumps({
                             "schema_version": "1.0", "run_id": record["run_id"], "scenario_id": scenario,
                             "annotation_status": "pending_gold_labels", "report_set": "real_unmodified",
                             "report_record": final, "run_record": str(run_path).replace("\\", "/"),
+                            "agent_provider": args.agent,
                             "note": "Do not include in benchmark metrics until human gold claims and labels are added."},
                             indent=2, sort_keys=True) + "\n", encoding="utf-8")
                     else:

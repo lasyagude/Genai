@@ -7,41 +7,50 @@
 records separately. Unknown evidence runs and ambiguous install joins are
 rejected. The service refuses non-loopback binds.
 
-`sandbox/host_harness.py` now includes both the deterministic smoke controller
-and `CodexCliAgent`. The Codex path runs on the host and exposes only a
-single-tool MCP server, which executes structured argv through `docker exec`
-and records each command in a host transcript. Codex's built-in shell, patch,
-browser, image, web, app, plugin and delegation tools are disabled. The sandbox
-receives no store key, AgentLens key, Docker socket, Codex process, or model API
-credentials. The host relay records the final report as `AGENT_REPORTED` with
-its run ID. Natural Codex reports from the repetition runner are stored under
+`sandbox/host_harness.py` includes the deterministic smoke controller and
+legacy Codex adapter. `sandbox/antigravity_agent.py` adds the user-selected
+Google Antigravity SDK path. The SDK runs on the host with built-in tools and
+subagents disabled; its only custom `sandbox_shell` callable wraps
+`DockerExecShell` and structured argv through `docker exec`. The report is
+captured on the host, then relayed as an `AGENT_REPORTED` record with its run
+ID. The sandbox receives no store key, AgentLens key, Docker socket, SDK
+process, or model API credentials. The host run record captures the SDK's
+configured or declared default model, SDK version, temperature setting,
+system/user prompts, and a stable prompt SHA-256. Real reports from the
+repetition runner are stored under
 `benchmark/reports/unlabeled/` and excluded from scoring until human gold labels
 are supplied.
 
-`verify/llm_extractor.py` supports both the existing OpenAI-compatible endpoint
-and a Codex CLI session. The Codex invocation requests fixed-schema JSON,
-disables the CLI's built-in tools, JSON-quotes the report as untrusted data, and
-passes its output through strict local validation. Reconciliation remains
-deterministic. The eight-report held-out corpus was labeled before extraction.
-The selected Codex CLI session could not complete inference in this workspace:
-`codex exec` exited 1 while starting its app-server (`Access is denied`, OS
-error 5). No model response was produced and no held-out metrics were written.
+`requirements-agent.txt` pins `google-antigravity==0.1.24` from Google's
+official SDK repository. PyPI reports publisher provenance on all six release
+files; the installed Windows x64 wheel's SHA-256 matched its published value.
+The SDK import and real `LocalAgentConfig`
+construction, single-tool allow policy, and structured response schema were
+verified on Python 3.14. A live session failed before
+inference because the host has no `GEMINI_API_KEY`; a preflight now reports
+this requirement before starting the SDK. No held-out metrics were produced.
+The eight-report corpus is labeled before extraction. The Antigravity
+extractor exposes no tools, quotes reports as untrusted data, requests the
+fixed schema, and validates returned JSON locally. Verdicts remain deterministic.
 
 ## Verification
 
 - Phase 3 root/non-root acceptance passed after the collector updates:
   four trials total, two per identity, all probes passed, outcomes reproduced,
   sentinel empty for blocked probes and containing only the two proxy controls.
-  See [`acceptance summary`](../sandbox/runs/acceptance-20261130T100631Z-eb33e052/acceptance-summary.json).
+  The current-code rerun passed all four trials with outcomes reproduced and
+  sentinel checks passing; a preceding attempt had a Docker startup timeout on
+  trial four, then the clean full retry passed. See the
+  [current acceptance summary](../sandbox/runs/acceptance-20261130T140144Z-24b6682a/acceptance-summary.json).
 - Live host harness: 80/80 installs and collector runs completed, ten each for
   B1-B5 and X1-X3. All attempts and exclusions are listed in
   `eval/run_manifest.json`; run output and report records live under
   `sandbox/runs/`. Reports are deterministic, and seeded source/version edits
   are separate from those reports.
-- `python -m pytest -p no:cacheprovider sandbox/tests evidence/tests verify/tests service/tests eval/tests -q`:
-  66 tests pass, including host-loop report joining, MCP tool boundaries,
-  adversarial extractor-output rejection, prompt-injection-as-data behavior,
-  and measured API alert timing.
+- `py -3.14 -m pytest -p no:cacheprovider sandbox/tests evidence/tests verify/tests service/tests eval/tests -q`:
+  74 tests pass, including host-loop report joining, Antigravity Docker-exec
+  tool boundaries, adversarial extractor-output rejection,
+  prompt-injection-as-data behavior, and measured API alert timing.
 - `eval/phase5-results.json` contains the full confusion matrix and Wilson
   intervals: 263/263 reconciliation labels correct; 262/262 exact synthetic
   extractions; 168/168 seeded discrepancies detected; 0/12 B1 clean false
@@ -69,24 +78,44 @@ error 5). No model response was produced and no held-out metrics were written.
 
 ## What remains unverified
 
-- No natural or model-generated coding-agent reports were evaluated. Codex
-  adapter code is present, but Docker is not installed/on PATH in this current
-  workspace, so no live Codex task could be run.
-- The held-out extractor was attempted using the authenticated Codex CLI
-  session, but the CLI failed before inference with a Windows access-denied
-  error while starting its app-server. Held-out extraction accuracy remains
-  unmeasured.
+- No natural or model-generated coding-agent reports were evaluated. The
+  Antigravity adapter is implemented and its SDK import/configuration verified,
+  but no live task ran because `GEMINI_API_KEY` is not configured on the host.
+- A live extractor attempt failed before inference with the SDK's explicit
+  `A Gemini API key is required` validation error. Held-out extraction accuracy
+  remains unmeasured.
 - One evidence-to-alert timing sample cannot characterize latency across load,
   scenarios, or deployments. The 168 report-processing samples are diagnostic
   only.
 - Live OSV, OpenSSF Scorecard, and DataDog metadata requests succeeded on one
   canary query; production feed coverage and triage weights remain unverified.
   See the separate Phase 6 report.
-- Visual inspection with isolated headless Edge showed the dashboard and the
-  run list loading. Alerts and verification results were empty in this view;
-  populated alert/result rendering and interactive refresh were not verified.
-  The prototype service remains loopback-only and unauthenticated.
+- Visual inspection with headless Edge showed the dashboard loading with a
+  populated `SOURCE_MISMATCH` result and deterministic alert. The smoke used a
+  temporary copy of the evidence store and did not alter the authoritative
+  store. See [populated dashboard screenshot](images/dashboard-populated-smoke.png).
+  API reads were verified; manually clicking Refresh was not verified. The
+  prototype service remains loopback-only and unauthenticated.
 - The local SHA-256 chain-head tag is not a cryptographic signature; a host
   administrator able to replace both the evidence chain and anchor can
   recompute them. TLS upstream verification for owned self-signed fixture
   origins also remains a documented hardening limit.
+
+## Antigravity setup for live runs
+
+Install the pinned SDK on the host and configure `GEMINI_API_KEY` in the host
+environment using a local secret manager. Do not commit the key or pass it to
+Docker. On this Windows installation, add Docker's CLI directory to `PATH`.
+Then run:
+
+```powershell
+py -3.14 -m pip install -r requirements-agent.txt
+$dockerCliPath = Join-Path $env:LOCALAPPDATA 'Programs\DockerDesktop\resources\bin'
+$env:PATH = "$dockerCliPath;$env:PATH"
+py -3.14 -m eval.run_repetitions --agent antigravity-sdk --repetitions 10
+$env:AGENT_TRACE_LLM_PROVIDER = 'antigravity-sdk'
+py -3.14 -m eval.run_llm_extractor
+```
+
+Real reports remain unlabeled until human gold labels are added. Never record
+the key in a run manifest.

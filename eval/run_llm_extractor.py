@@ -10,7 +10,8 @@ from pathlib import Path
 
 from eval.metrics import wilson
 from verify.claims import normalize_name
-from verify.llm_extractor import ExtractorConfigurationError, extract_claims_codex_cli, extract_claims_llm
+from verify.llm_extractor import (ExtractorConfigurationError, extract_claims_antigravity,
+                                  extract_claims_codex_cli, extract_claims_llm)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -26,7 +27,10 @@ def main() -> int:
     if not corpus.get("corpus_provenance", "").startswith("Human-labeled"):
         raise SystemExit("held-out corpus must have pre-extraction label provenance")
     provider = os.environ.get("AGENT_TRACE_LLM_PROVIDER", "openai-compatible")
-    if provider == "codex-cli":
+    if provider == "antigravity-sdk":
+        extractor = extract_claims_antigravity
+        model = os.environ.get("AGENT_TRACE_ANTIGRAVITY_MODEL")
+    elif provider == "codex-cli":
         extractor = extract_claims_codex_cli
         model = os.environ.get("AGENT_TRACE_LLM_MODEL")
     elif provider == "openai-compatible":
@@ -36,7 +40,17 @@ def main() -> int:
         extractor = extract_claims_llm
         model = os.environ["AGENT_TRACE_LLM_MODEL"]
     else:
-        raise SystemExit("AGENT_TRACE_LLM_PROVIDER must be codex-cli or openai-compatible")
+        raise SystemExit("AGENT_TRACE_LLM_PROVIDER must be antigravity-sdk, codex-cli, or openai-compatible")
+    if provider == "antigravity-sdk":
+        if not os.environ.get("GEMINI_API_KEY"):
+            print("NOT RUN: set GEMINI_API_KEY on the host; no Antigravity session or model call was made.")
+            return 2
+        try:
+            from google.antigravity.models import DEFAULT_MODEL
+        except ImportError:
+            print("NOT RUN: install requirements-agent.txt before Antigravity extraction; no model call was made.")
+            return 2
+        model = model or DEFAULT_MODEL
     if provider == "codex-cli" and shutil.which("codex") is None:
         print("NOT RUN: Codex CLI is not installed; no model call was made.")
         return 2
@@ -46,7 +60,7 @@ def main() -> int:
     for index, item in enumerate(corpus["reports"], 1):
         event_id = f"heldout:{item['report_id']}:install:1"
         try:
-            if provider == "codex-cli":
+            if provider in {"codex-cli", "antigravity-sdk"}:
                 result = extractor(item["text"], event_id, canonical["source_phrases"], model=model)
             else:
                 result = extractor(item["text"], event_id, canonical["source_phrases"])
@@ -64,7 +78,9 @@ def main() -> int:
     output = {"corpus": str(source.relative_to(ROOT)), "corpus_provenance": corpus["corpus_provenance"],
         "provider": provider, "model": model or "Codex CLI configured default; exact model not captured",
         "temperature": 0 if provider == "openai-compatible" else None,
-        "temperature_setting": "0" if provider == "openai-compatible" else "Codex CLI default; temperature not directly configurable here",
+        "temperature_setting": ("0" if provider == "openai-compatible" else
+            "Antigravity SDK default; temperature not explicitly configured" if provider == "antigravity-sdk" else
+            "Codex CLI default; temperature not directly configurable here"),
         "exact_report_accuracy": wilson(exact, len(rows)), "claim_precision_micro": wilson(tp, predicted_total),
         "claim_recall_micro": wilson(tp, gold_total), "reports": rows}
     target = ROOT / "eval" / "llm-extractor-results.json"

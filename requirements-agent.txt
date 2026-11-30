@@ -1,0 +1,6 @@
+# Google Antigravity SDK is the approved host-side coding-agent provider.
+# Provenance checked: Google LLC metadata on the 0.1.24 PyPI release; source
+# repository is https://github.com/google-antigravity/antigravity-sdk-python.
+# Release: https://pypi.org/project/google-antigravity/0.1.24/
+# Windows x86-64 wheel SHA-256 verified against PyPI: cc2d2af2cbc260d9a9f6c95e7b844185dad29b44760c1e3884d2cb001f55adb8.
+google-antigravity==0.1.24

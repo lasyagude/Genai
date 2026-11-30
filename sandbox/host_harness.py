@@ -113,6 +113,7 @@ class CodexCliAgent:
                     "tool_calls": len(transcript), "task_exit_code": task_exit_code,
                     "task_output": task_output, "final_report": report,
                     "tool_transcript": transcript, "tool_output_summary": completed.stdout[-4000:],
+                    "prompts": {"user": prompt},
                     "agent_model": self.model or "Codex CLI configured default",
                     "agent_version": version_probe.stdout.strip() if version_probe.returncode == 0 else "unknown"}
         finally:

@@ -37,7 +37,7 @@ The extended synthetic corpus includes 80 live install attempts (10 each for B1-
 
 ## Not verified / limits
 
-- `verify/llm_extractor.py` implements an opt-in OpenAI-compatible API adapter with a fixed JSON schema, strict local validation, quoted untrusted report input, and no tools. The user selected deterministic operation until a provider is configured. An eight-report pre-labeled synthetic held-out corpus exists; no model calls or LLM accuracy results were produced.
+- `verify/llm_extractor.py` provides an opt-in OpenAI-compatible adapter, Codex CLI adapter, and Google Antigravity SDK adapter. Antigravity uses no tools, disables builtin capabilities and subagents, quotes the report as untrusted data, and validates output against the fixed schema before reconciliation. The SDK is pinned in `requirements-agent.txt`. Its import and configuration were tested, but a live extraction stopped before inference because the host has no `GEMINI_API_KEY`; no LLM accuracy results were produced. An eight-report pre-labeled held-out corpus exists.
 - The refreshed live B1-B5/X1-X3 runs now all have event IDs and verified collector output.
 - The 80-run harness is scripted, not an AI coding agent; all generated reports are deterministic. Do not interpret these results as natural-agent research or claim generalization beyond owned benign fixtures.
 - A single live B2 evidence-availability-to-alert sample measured 325.526 ms. A separate 168-report API-processing diagnostic measured median 197.992 ms and p90 223.092 ms; it starts at reconciliation and is not evidence-to-alert latency. One live evidence-to-alert sample is insufficient for a stable service-level estimate.

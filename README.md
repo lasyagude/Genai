@@ -234,9 +234,11 @@ Implemented in `verify/`: canonical-source mapping, PEP 503 package-name
 normalization, fixed-schema claim validation, conservative deterministic report
 extraction baseline, evidence-specific gap handling, and deterministic
 reconciliation with the label set above. Unit tests exercise every label.
-The Codex CLI extractor and fixed-schema provider adapter are implemented, but
-the selected local Codex session failed before inference, so held-out extraction
-metrics are not yet available. Reconciliation and verdicts remain deterministic.
+The Codex CLI and Google Antigravity SDK extractors request the same fixed
+schema; model output is validated locally and reconciliation remains
+deterministic. The Antigravity SDK is pinned in `requirements-agent.txt` and
+requires a host-only `GEMINI_API_KEY`. The selected host has no key configured,
+so no held-out model metrics are yet available.
 See
 [`phase5-report.md`](docs/phase5-report.md).
 
@@ -254,22 +256,36 @@ unverified. See
 
 Implemented as a loopback-only local API, minimal dashboard, deterministic
 alerts, manifest-driven evaluation, and a host-side deterministic agent harness.
-A Codex CLI host-agent adapter is implemented with its only exposed tool
-forwarding structured commands through `docker exec`; sandbox credentials are
-not provided. It could not run live because Docker is unavailable here. The
-80-attempt deterministic smoke matrix remains a harness check, not natural
-AI-agent research. The Codex session extractor and pre-labeled held-out corpus
-are implemented, but local Codex CLI execution failed before inference. An
+The Google Antigravity SDK adapter runs on the host and exposes only a
+`sandbox_shell` callable backed by structured `docker exec`; built-in tools and
+subagents are disabled. A pinned package is listed in `requirements-agent.txt`.
+The sandbox receives no model key. The 80-attempt deterministic smoke matrix
+remains a harness check, not natural AI-agent research. The host has no
+`GEMINI_API_KEY`, so live agent and held-out inference have not completed. An
 AgentLens mirror remains optional and is not used. See
 [`phase7-report.md`](docs/phase7-report.md).
 
-To collect real Codex reports after Docker and Codex CLI are available, run
-`python -m eval.run_repetitions --agent codex-cli --repetitions 10`. Reports
-are saved as unlabeled and excluded from benchmark metrics until human gold
-claims are added. To evaluate the held-out extractor with an authenticated
-Codex CLI session, set `AGENT_TRACE_LLM_PROVIDER=codex-cli` and run
-`python -m eval.run_llm_extractor`; this has not completed successfully in the
-current workspace.
+Install the host-side SDK with `python -m pip install -r requirements-agent.txt`.
+On this Windows host, set `GEMINI_API_KEY` in the host environment and add the
+Docker Desktop CLI directory to `PATH`, then run:
+
+```powershell
+$dockerCliPath = Join-Path $env:LOCALAPPDATA 'Programs\DockerDesktop\resources\bin'
+$env:PATH = "$dockerCliPath;$env:PATH"
+py -3.14 -m eval.run_repetitions --agent antigravity-sdk --repetitions 10
+```
+
+Real reports are saved as unlabeled and excluded from benchmark metrics until
+human gold claims are added. Evaluate the pre-labeled held-out extractor with
+the same host key:
+
+```powershell
+$env:AGENT_TRACE_LLM_PROVIDER = 'antigravity-sdk'
+py -3.14 -m eval.run_llm_extractor
+```
+
+Model output and per-claim fields are validated before scoring. Never commit
+the key or pass it to Docker.
 
 ## 5. Proposed layout
 
@@ -290,8 +306,10 @@ agent-trace/
 ## 6. Technology
 
 Python 3.11+, FastAPI, Docker/Compose, mitmproxy, OSV API, OpenSSF data, pytest.
-An optional AgentLens adapter must pin `agentlensai` and record its provenance.
-Pin and record all dependency versions.
+The optional host agent SDK is `google-antigravity==0.1.24`, from Google's
+[`antigravity-sdk-python` repository](https://github.com/google-antigravity/antigravity-sdk-python).
+It is never installed in the sandbox. An optional AgentLens adapter must pin
+`agentlensai` and record its provenance. Pin and record all dependency versions.
 
 ## 7. Ground rules
 
