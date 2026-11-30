@@ -4,3 +4,7 @@ ground-truth/
 **/__pycache__/
 *.pyc
 *.db
+**/.env
+**/.env.*
+**/*.key
+**/*.pem

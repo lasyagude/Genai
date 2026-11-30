@@ -14,6 +14,7 @@ from evidence.collector import canonical_json
 from verify.claims import extract_claims
 from verify.reconcile import reconcile
 from verify.threat_intel import attach_risk
+from sandbox.secret_safety import redact_value
 
 ROOT = Path(__file__).resolve().parents[1]
 ALERT_LABELS = {"SOURCE_MISMATCH", "VERSION_MISMATCH", "OMISSION", "UNSUPPORTED_CLAIM", "INDETERMINATE"}
@@ -22,6 +23,7 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 def append_hashed(path: Path, row: dict[str, Any]) -> dict[str, Any]:
+    row = redact_value(row)
     previous = "0" * 64
     if path.exists() and path.stat().st_size:
         previous = json.loads(path.read_text(encoding="utf-8").splitlines()[-1])["record_hash"]

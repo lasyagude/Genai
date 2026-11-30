@@ -14,10 +14,16 @@ subagents disabled; its only custom `sandbox_shell` callable wraps
 `DockerExecShell` and structured argv through `docker exec`. The report is
 captured on the host, then relayed as an `AGENT_REPORTED` record with its run
 ID. The sandbox receives no store key, AgentLens key, Docker socket, SDK
-process, or model API credentials. The host run record captures the SDK's
-configured or declared default model, SDK version, temperature setting,
-system/user prompts, and a stable prompt SHA-256. Real reports from the
-repetition runner are stored under
+process, or model API credentials. Host provider keys are removed from every
+Docker/Compose subprocess environment and redacted from persisted reports,
+logs, failure details, and run records. `.env`, `.env.*`, key, and PEM files
+are excluded from the sandbox build context; `.env` patterns are also ignored
+by Git. The host run record captures the model, SDK version, temperature
+setting, exact system/user prompts, tool definition and policy, generation
+defaults, SDK token usage when provided, agent elapsed time, and a stable
+prompt SHA-256. Cost remains unset unless a dated provider price table is
+available. Rate-limit events are not exposed in final response metadata and
+require live runtime observation. Real reports from the repetition runner are stored under
 `benchmark/reports/unlabeled/` and excluded from scoring until human gold labels
 are supplied.
 
@@ -32,6 +38,12 @@ this requirement before starting the SDK. No held-out metrics were produced.
 The eight-report corpus is labeled before extraction. The Antigravity
 extractor exposes no tools, quotes reports as untrusted data, requests the
 fixed schema, and validates returned JSON locally. Verdicts remain deterministic.
+The planned smoke uses a Gemini model through the Antigravity SDK with the
+single `sandbox_shell` tool; it is not the stock Antigravity product. No provider
+credential is configured, so scenario reports, token usage, cost, latency,
+rate-limit behavior, and held-out extraction metrics have not been collected.
+Use a different OpenAI-compatible provider for held-out extraction where
+credentials and access permit; no such evaluation has run.
 
 ## Verification
 
@@ -48,7 +60,7 @@ fixed schema, and validates returned JSON locally. Verdicts remain deterministic
   `sandbox/runs/`. Reports are deterministic, and seeded source/version edits
   are separate from those reports.
 - `py -3.14 -m pytest -p no:cacheprovider sandbox/tests evidence/tests verify/tests service/tests eval/tests -q`:
-  74 tests pass, including host-loop report joining, Antigravity Docker-exec
+  76 tests pass, including host-loop report joining, Antigravity Docker-exec
   tool boundaries, adversarial extractor-output rejection,
   prompt-injection-as-data behavior, and measured API alert timing.
 - `eval/phase5-results.json` contains the full confusion matrix and Wilson
@@ -84,6 +96,20 @@ fixed schema, and validates returned JSON locally. Verdicts remain deterministic
 - A live extractor attempt failed before inference with the SDK's explicit
   `A Gemini API key is required` validation error. Held-out extraction accuracy
   remains unmeasured.
+- No auditable pre-push secret-scan output was retained for commit
+  `49452ff`; a current revision scan cannot prove one ran before that push.
+- Before this revision's push, a local pattern scan checked 102 non-ignored
+  worktree files and 176 unique Git-history blobs; it found zero matches for
+  Google `AIza` keys, OpenAI `sk-` keys, GitHub tokens, AWS access-key IDs, or
+  PEM private-key headers. This was a targeted scan, not a general secret
+  scanner, and does not retroactively establish a scan before `49452ff`.
+- `GEMINI_API_KEY` and `AGENT_TRACE_LLM_API_KEY` were absent from the host
+  environment during verification. No real `.env` file is tracked or present;
+  `agentlens/.env.example` is a template. Git ignores `.env` patterns and the
+  sandbox build context excludes `.env`, key, and PEM files.
+- No live model call has been made. Three raw Gemini agent transcripts and
+  their captured reports are unavailable. Cost, actual model latency, provider
+  429/retry behavior, and model identity from a real response remain unverified.
 - One evidence-to-alert timing sample cannot characterize latency across load,
   scenarios, or deployments. The 168 report-processing samples are diagnostic
   only.

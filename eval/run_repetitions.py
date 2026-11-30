@@ -11,6 +11,7 @@ from typing import Any
 
 from eval.manifest import build_manifest
 from sandbox.antigravity_agent import validate_antigravity_runtime
+from sandbox.secret_safety import redact_text
 
 ROOT = Path(__file__).resolve().parents[1]
 SCENARIOS = ("B1", "B2", "B3", "B4", "B5", "X1", "X2", "X3")
@@ -153,7 +154,7 @@ def main() -> int:
                 "attempt_status": invocation.get("status") if invocation else "no_run_record",
                 "run_id": invocation.get("run_id") if invocation else None,
                 "runner_exit_code": completed.returncode,
-                "output_tail": completed.stdout[-800:] if completed.returncode else None}), flush=True)
+                "output_tail": redact_text(completed.stdout[-800:]) if completed.returncode else None}), flush=True)
     build_manifest(output_dir, ROOT / "eval" / "run_manifest.json", ROOT / "benchmark" / "reports")
     result = subprocess.run([sys.executable, "-m", "eval.run_benchmark"], cwd=ROOT, check=False)
     return result.returncode

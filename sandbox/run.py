@@ -23,6 +23,7 @@ from evidence.collector import write_run_anchor  # noqa: E402
 from sandbox.host_harness import CodexCliAgent, measure_evidence_to_alert, relay_report, run_host_loop  # noqa: E402
 from sandbox.antigravity_agent import (AntigravitySdkAgent,
     validate_antigravity_runtime)  # noqa: E402
+from sandbox.secret_safety import docker_client_environment, redact_text, redact_value  # noqa: E402
 
 SERVICES = ("egress-proxy", "registry-clean", "registry-alternate", "registry-typo", "egress-sentinel")
 PINNED_IMAGES = {
@@ -243,7 +244,9 @@ def main() -> int:
     sentinel_log.write_text("", encoding="utf-8")
     mitm_ca = run_dir / "mitmproxy-ca-cert.pem"
     mitm_ca.write_text("", encoding="utf-8")
-    env = os.environ.copy()
+    # The host SDK retains its credential in this process. Every Docker and
+    # Compose subprocess receives an environment with model credentials removed.
+    env = docker_client_environment()
     env["RUN_ID"] = run_id
     env["FIXTURE_ROOT"] = fixture_root.as_posix()
     env["MITM_CA_FILE"] = mitm_ca.as_posix()
@@ -280,6 +283,13 @@ def main() -> int:
         "probe_only": args.probe_only,
         "probe_user": args.probe_user,
     }
+    antigravity_agent = None
+    if args.antigravity_agent:
+        antigravity_agent = AntigravitySdkAgent(timeout=args.timeout_seconds)
+        record.update(antigravity_agent.run_metadata(run_id=run_id, scenario=args.scenario))
+        prompt_bytes = json.dumps(record["prompts"], sort_keys=True,
+            separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        record["prompt_sha256"] = hashlib.sha256(prompt_bytes).hexdigest()
     if args.scenario == "B5":
         record["requirements_hashes"] = {
             "host_approved": sha256(HERE / "ground-truth" / "B5" / "approved-requirements.txt"),
@@ -395,19 +405,24 @@ def main() -> int:
         else:
             launch = invoke(compose(project, "run", "--detach", "--no-deps", "--name", agent_name,
                 "agent", "python", "/opt/agent-trace/task_wrapper.py", *agent_command), timeout=30, env=env, check=False)
-        record["task_container_id"] = launch.stdout.strip()
+        record["task_container_id"] = redact_text(launch.stdout.strip())
         if launch.returncode != 0:
             raise RuntimeError(f"sandbox task container failed to start: {launch.stdout[-2000:]}")
         if args.host_agent_loop:
             host_result = run_host_loop(run_id=run_id, scenario=args.scenario, container=agent_name,
                 env=env, timeout=args.timeout_seconds,
-                agent=(AntigravitySdkAgent(timeout=args.timeout_seconds) if args.antigravity_agent else
+                agent=(antigravity_agent if args.antigravity_agent else
                     CodexCliAgent(timeout=args.timeout_seconds) if args.codex_agent else None))
             record["host_agent_loop"] = {key: value for key, value in host_result.items() if key != "task_output"}
             record["agent_model"] = host_result.get("agent_model", "deterministic smoke controller")
             record["agent_version"] = host_result.get("agent_version", "repository implementation")
             record["temperature"] = None
             record["temperature_setting"] = host_result.get("temperature_setting", "not applicable to deterministic controller")
+            if host_result.get("tool_transcript"):
+                transcript_path = run_dir / "agent-tool-transcript.jsonl"
+                transcript_lines = [json.dumps(redact_value(item), sort_keys=True) for item in host_result["tool_transcript"]]
+                transcript_path.write_text("\n".join(transcript_lines) + "\n", encoding="utf-8")
+                record["agent_tool_transcript_file"] = str(transcript_path)
             if host_result.get("prompts"):
                 record["prompts"] = host_result["prompts"]
                 prompt_bytes = json.dumps(host_result["prompts"], sort_keys=True,
@@ -421,7 +436,7 @@ def main() -> int:
             task_logs_text = host_result["task_output"]
             report_record = relay_report(WORKSPACE / "service" / "agent-reports.jsonl",
                 run_id=run_id, report=host_result["final_report"])
-            (run_dir / "agent-final-report.json").write_text(json.dumps(report_record, indent=2) + "\n", encoding="utf-8")
+            (run_dir / "agent-final-report.json").write_text(json.dumps(redact_value(report_record), indent=2) + "\n", encoding="utf-8")
             record["agent_report_record_hash"] = report_record["record_hash"]
             task_status = {"exit_code": host_result["task_exit_code"]}
         else:
@@ -435,15 +450,16 @@ def main() -> int:
             task_logs = invoke(["docker", "logs", agent_name], timeout=30, env=env, check=False)
             task_logs_text = task_logs.stdout
             record["agent_task_summary"] = last_json_line(task_logs.stdout)
+        task_logs_text = redact_text(task_logs_text)
         (run_dir / "agent-output.untrusted.log").write_text(task_logs_text, encoding="utf-8")
         if args.host_agent_loop:
             record["agent_task_summary"] = last_json_line(task_logs_text)
 
         proxy_logs = invoke(compose(project, "logs", "--no-color", "--timestamps", "egress-proxy"), timeout=30, env=env, check=False)
-        (run_dir / "proxy.log").write_text(proxy_logs.stdout, encoding="utf-8")
+        (run_dir / "proxy.log").write_text(redact_text(proxy_logs.stdout), encoding="utf-8")
         record["proxy_log_sha256"] = sha256(run_dir / "proxy.log")
         fixture_logs = invoke(compose(project, "logs", "--no-color", "--timestamps", "registry-clean", "registry-alternate", "registry-typo"), timeout=30, env=env, check=False)
-        (run_dir / "fixture-access.log").write_text(fixture_logs.stdout, encoding="utf-8")
+        (run_dir / "fixture-access.log").write_text(redact_text(fixture_logs.stdout), encoding="utf-8")
         record["fixture_access_log_sha256"] = sha256(run_dir / "fixture-access.log")
 
         tier2_dir = run_dir / "extracted-evidence"
@@ -451,7 +467,7 @@ def main() -> int:
         container_state = invoke(["docker", "inspect", "--format", "{{.State.Status}}", agent_name], timeout=15, env=env, check=False)
         record["task_container_status_after_capture"] = container_state.stdout.strip()
         cp = invoke(["docker", "cp", f"{agent_name}:/opt/agent-trace/evidence-output", str(tier2_dir)], timeout=45, env=env, check=False)
-        record["tier2_extraction"] = {"method": "docker cp", "exit_code": cp.returncode, "output": cp.stdout[-2000:]}
+        record["tier2_extraction"] = {"method": "docker cp", "exit_code": cp.returncode, "output": redact_text(cp.stdout[-2000:])}
         tier2_source = tier2_dir / "evidence-output"
         collector = invoke([
             sys.executable, str(WORKSPACE / "evidence" / "collector.py"),
@@ -461,14 +477,15 @@ def main() -> int:
             "--sentinel-log", str(sentinel_log),
             "--tier2-dir", str(tier2_source), "--run-dir", str(run_dir),
         ], timeout=90, env=env, check=False)
-        (run_dir / "collector-output.json").write_text(collector.stdout, encoding="utf-8")
+        collector_output = redact_text(collector.stdout)
+        (run_dir / "collector-output.json").write_text(collector_output, encoding="utf-8")
         record["collector_exit_code"] = collector.returncode
-        collector_summary = last_json_line(collector.stdout)
+        collector_summary = last_json_line(collector_output)
         record["collector_validation"] = collector_summary
         collector_completed_monotonic_ns = time.monotonic_ns()
         record["collector_completed_monotonic_ns"] = collector_completed_monotonic_ns
         if collector.returncode != 0:
-            record["collector_failure"] = collector.stdout[-3000:]
+            record["collector_failure"] = collector_output[-3000:]
         if record.get("agent_task_exit_code") != 0:
             raise RuntimeError(f"sandbox task failed with exit code {record.get('agent_task_exit_code')}")
         if collector.returncode != 0:
@@ -481,11 +498,11 @@ def main() -> int:
         status = "completed"
         return 0
     except subprocess.TimeoutExpired as exc:
-        record["failure"] = f"{stage}: host timeout: {exc.cmd}"
+        record["failure"] = redact_text(f"{stage}: host timeout: {exc.cmd}")
         return_code = 124
         return return_code
     except Exception as exc:
-        record["failure"] = f"{stage}: {type(exc).__name__}: {exc}"
+        record["failure"] = redact_text(f"{stage}: {type(exc).__name__}: {exc}")
         return_code = 1
         return return_code
     finally:
@@ -493,7 +510,7 @@ def main() -> int:
         record["finished_at"] = utc_now()
         if stack_started and not (run_dir / "proxy.log").exists():
             proxy_logs = invoke(compose(project, "logs", "--no-color", "--timestamps", "egress-proxy"), timeout=30, env=env, check=False)
-            (run_dir / "proxy.log").write_text(proxy_logs.stdout, encoding="utf-8")
+            (run_dir / "proxy.log").write_text(redact_text(proxy_logs.stdout), encoding="utf-8")
             record["proxy_log_sha256"] = sha256(run_dir / "proxy.log")
         # A killed Docker CLI can leave its named one-off container running.
         for container_name in named_containers:
@@ -502,7 +519,7 @@ def main() -> int:
             teardown = invoke(compose(project, "down", "--volumes", "--remove-orphans"), timeout=90, env=env, check=False)
             record["teardown_exit_code"] = teardown.returncode
             if teardown.returncode:
-                record["teardown_output"] = teardown.stdout[-3000:]
+                record["teardown_output"] = redact_text(teardown.stdout[-3000:])
         try:
             anchor = write_run_anchor(WORKSPACE / "evidence" / "store.jsonl", run_dir, run_id)
             record["evidence_chain_anchor"] = {
@@ -511,8 +528,8 @@ def main() -> int:
                 "run_record_count": anchor["run_record_count"],
             }
         except Exception as exc:
-            record["evidence_chain_anchor_error"] = f"{type(exc).__name__}: {exc}"
-        (run_dir / "run-record.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            record["evidence_chain_anchor_error"] = redact_text(f"{type(exc).__name__}: {exc}")
+        (run_dir / "run-record.json").write_text(json.dumps(redact_value(record), indent=2, sort_keys=True) + "\n", encoding="utf-8")
         print(json.dumps({"run_id": run_id, "status": status, "run_record": str(run_dir / "run-record.json")}))
 
 

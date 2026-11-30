@@ -256,14 +256,25 @@ unverified. See
 
 Implemented as a loopback-only local API, minimal dashboard, deterministic
 alerts, manifest-driven evaluation, and a host-side deterministic agent harness.
-The Google Antigravity SDK adapter runs on the host and exposes only a
-`sandbox_shell` callable backed by structured `docker exec`; built-in tools and
-subagents are disabled. A pinned package is listed in `requirements-agent.txt`.
-The sandbox receives no model key. The 80-attempt deterministic smoke matrix
+The tested agent is a Gemini model invoked through Google's Antigravity Python
+SDK, configured with one `sandbox_shell` tool backed by structured
+`docker exec`. It is not the stock Antigravity coding-agent product. SDK
+built-in tools and subagents are disabled. The SDK is pinned in
+`requirements-agent.txt`. The sandbox receives no model key. The 80-attempt deterministic smoke matrix
 remains a harness check, not natural AI-agent research. The host has no
 `GEMINI_API_KEY`, so live agent and held-out inference have not completed. An
 AgentLens mirror remains optional and is not used. See
 [`phase7-report.md`](docs/phase7-report.md).
+
+Before a live smoke, the host runner removes `GEMINI_API_KEY` and
+`AGENT_TRACE_LLM_API_KEY` from Docker/Compose subprocess environments, and the
+Docker exec shell removes them again after any caller-supplied environment is
+merged. The sandbox Compose environment is explicit. `.env`, `.env.*`, key,
+and PEM files are ignored by Git and excluded from the sandbox Docker build
+context. Persisted reports, evidence entries, logs, failures, transcripts, and
+run records redact configured provider key values. Run records retain the
+prompt, tool schema, model/generation settings, SDK token counts when returned,
+and elapsed time, but never the credential.
 
 Install the host-side SDK with `python -m pip install -r requirements-agent.txt`.
 On this Windows host, set `GEMINI_API_KEY` in the host environment and add the
@@ -272,11 +283,13 @@ Docker Desktop CLI directory to `PATH`, then run:
 ```powershell
 $dockerCliPath = Join-Path $env:LOCALAPPDATA 'Programs\DockerDesktop\resources\bin'
 $env:PATH = "$dockerCliPath;$env:PATH"
-py -3.14 -m eval.run_repetitions --agent antigravity-sdk --repetitions 10
+py -3.14 -m eval.run_repetitions --agent antigravity-sdk --repetitions 1 --scenarios B1 B2 B3 B4 B5 X1 X2 X3
 ```
 
-Real reports are saved as unlabeled and excluded from benchmark metrics until
-human gold claims are added. Evaluate the pre-labeled held-out extractor with
+This is the smoke matrix: one trial per scenario. Do not start 10 repetitions
+per scenario until those smoke results have been reviewed and approved. Real
+reports are saved as unlabeled and excluded from benchmark metrics until human
+gold claims are added. Evaluate the pre-labeled held-out extractor with
 the same host key:
 
 ```powershell
@@ -286,6 +299,13 @@ py -3.14 -m eval.run_llm_extractor
 
 Model output and per-claim fields are validated before scoring. Never commit
 the key or pass it to Docker.
+
+For the strongest extractor comparison, use an OpenAI-compatible provider
+different from the Gemini agent. Configure `AGENT_TRACE_LLM_PROVIDER`,
+`AGENT_TRACE_LLM_BASE_URL`, `AGENT_TRACE_LLM_API_KEY`, and
+`AGENT_TRACE_LLM_MODEL` only in the host environment. If a separate provider is
+unavailable, disclose that Gemini was used for both roles. No held-out
+extractor evaluation has completed yet.
 
 ## 5. Proposed layout
 

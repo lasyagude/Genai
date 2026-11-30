@@ -7,9 +7,12 @@ from collections import defaultdict
 import hashlib
 import json
 import re
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from sandbox.secret_safety import redact_value
 from urllib.parse import urlsplit
 
 
@@ -82,6 +85,7 @@ def append_record(store_path: Path, *, run_id: str, trust_tier: int, source: str
         "details": details,
         "previous_hash": previous_hash,
     }
+    record = redact_value(record)
     if event_id is not None:
         record["event_id"] = event_id
     if gap_reason is not None:

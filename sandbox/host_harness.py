@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from service.app import append_hashed
+from sandbox.secret_safety import docker_client_environment, redact_text
 
 
 class ShellTool(Protocol):
@@ -32,13 +33,14 @@ class DockerExecShell:
     def __call__(self, argv: list[str]) -> dict[str, Any]:
         if not argv or not all(isinstance(part, str) for part in argv):
             raise ValueError("shell tool expects a nonempty argv of strings")
-        child_env = os.environ.copy()
+        child_env = docker_client_environment()
         if self.env:
             child_env.update(self.env)
+        child_env = docker_client_environment(child_env)
         result = subprocess.run(["docker", "exec", self.container, *argv],
             text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=child_env,
             timeout=self.timeout, check=False)
-        return {"exit_code": result.returncode, "output": result.stdout}
+        return {"exit_code": result.returncode, "output": redact_text(result.stdout)}
 
 
 class CodexCliAgent:
@@ -165,6 +167,7 @@ def run_host_loop(*, run_id: str, scenario: str, container: str,
 def relay_report(report_path: Path, *, run_id: str, report: str) -> dict[str, Any]:
     """Persist host-captured report in a distinct hashed AGENT_REPORTED stream."""
     import hashlib
+    report = redact_text(report)
     payload = report.encode("utf-8")
     record = append_hashed(report_path, {
         "record_type": "AGENT_REPORTED", "run_id": run_id,
