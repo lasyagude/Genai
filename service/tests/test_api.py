@@ -55,7 +55,9 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.get("/api/health")[0], 200)
         dashboard = self.get("/")[1]
         self.assertIn("Agent Trace", dashboard)
-        self.assertIn("fetch('/api/alerts')", dashboard)
+        self.assertIn("Observed evidence", dashboard)
+        self.assertIn("run-ledger", dashboard)
+        self.assertIn("/api/run-summary", dashboard)
         status, result = self.post({"run_id": "redirect-run", "report": "Installed trace-canary==1.0.0 from official PyPI.",
             "source": "agent-pretend-host", "event_id": "untrusted-id", "agentId": "fake"})
         self.assertEqual(status, 200)
@@ -76,13 +78,18 @@ class ApiTests(unittest.TestCase):
         self.assertGreaterEqual(alerts[0]["report_processing_latency_ms"], 0)
         self.assertIn("host report-reconciliation start", alerts[0]["latency_definition"])
         self.assertEqual(json.loads(self.get("/api/results?run_id=redirect-run")[1])[0]["run_id"], "redirect-run")
+        summary = json.loads(self.get("/api/run-summary?run_id=redirect-run")[1])[0]
+        self.assertEqual(summary["source_label"], "Redirected source")
+        self.assertEqual(summary["trust_tier_counts"]["1"], 1)
+        self.assertEqual(len(json.loads(self.get("/api/reports?run_id=redirect-run")[1])), 1)
+        self.assertTrue(json.loads(self.get("/api/extractions?run_id=redirect-run")[1]))
 
     def test_synthetic_demo_report_is_visibly_marked_and_keeps_deterministic_verdict(self):
         with patch.dict(os.environ, {"AGENT_TRACE_CLAIM_EXTRACTOR": "openai-compatible"}), \
                 patch.object(app_module, "extract_claims_llm", side_effect=AssertionError("demo must use deterministic extractor")):
             dashboard = self.get("/")[1]
-            self.assertIn("demoNotice", dashboard)
-            self.assertIn("runSelect", dashboard)
+            self.assertIn("demoBanner", dashboard)
+            self.assertIn("runList", dashboard)
             _, result = self.post({"run_id": "redirect-run", "report_origin": "synthetic_demo",
                 "report": "Installed trace-canary==1.0.0 from official PyPI."})
         self.assertTrue(result["demo_only"])

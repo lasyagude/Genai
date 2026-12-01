@@ -42,6 +42,49 @@ def read_jsonl(path: Path) -> list[dict[str, Any]]:
     if not path.exists(): return []
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
 
+def summarize_runs(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        if row.get("record_type") == "OBSERVED_EVIDENCE" and row.get("run_id"):
+            grouped.setdefault(row["run_id"], []).append(row)
+    summaries = []
+    for run_id, run_rows in grouped.items():
+        registry_hosts, artifacts, packages, gaps, kinds = set(), {}, {}, [], set()
+        tier_counts = {1: 0, 2: 0}
+        install_outcome = None
+        for row in run_rows:
+            kind, details = row.get("evidence_kind"), row.get("details") or {}
+            kinds.add(kind)
+            if row.get("trust_tier") in tier_counts:
+                tier_counts[row["trust_tier"]] += 1
+            if row.get("evidence_status") == "gap":
+                gaps.append(kind)
+            if kind == "registry_request_response" and details.get("registry_host"):
+                registry_hosts.add(details["registry_host"])
+                if details.get("artifact_filename"):
+                    artifacts[details["artifact_filename"]] = {
+                        "source": details["registry_host"], "sha256": details.get("artifact_sha256"),
+                        "status": details.get("status")}
+            if kind == "installed-packages.json":
+                content = details.get("content")
+                if isinstance(content, list):
+                    for package in content:
+                        if isinstance(package, dict) and package.get("name"):
+                            packages[str(package["name"])] = package.get("version")
+            if kind == "install_attempt":
+                install_outcome = details.get("outcome")
+        source_label = ("Redirected source" if any(host != "clean-index.fixture.test" for host in registry_hosts)
+                        else "Clean fixture source" if registry_hosts else "Source not observed")
+        summaries.append({"run_id": run_id,
+            "started_at": min((row.get("timestamp", "") for row in run_rows), default=None),
+            "updated_at": max((row.get("timestamp", "") for row in run_rows), default=None),
+            "evidence_count": len(run_rows), "trust_tier_counts": tier_counts,
+            "evidence_kinds": sorted(k for k in kinds if k), "gaps": gaps,
+            "registry_hosts": sorted(registry_hosts), "artifacts": artifacts,
+            "installed_packages": packages, "install_outcome": install_outcome,
+            "source_label": source_label})
+    return sorted(summaries, key=lambda row: row.get("updated_at") or "", reverse=True)
+
 def make_handler(*, evidence_path: Path, reports_path: Path, extractions_path: Path,
                  results_path: Path, alerts_path: Path, canonical_path: Path):
     canonical = json.loads(canonical_path.read_text(encoding="utf-8"))
@@ -63,14 +106,24 @@ def make_handler(*, evidence_path: Path, reports_path: Path, extractions_path: P
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
             if parsed.path == "/":
-                body = DASHBOARD.encode()
+                body = (Path(__file__).with_name("dashboard.html")).read_bytes()
                 self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body); return
+                self.send_header("Content-Length", str(len(body))); self.send_header("Cache-Control", "no-store")
+                self.end_headers(); self.wfile.write(body); return
             if parsed.path == "/api/health":
                 self.send_json(200, {"status": "ok", "bind": "loopback-only"}); return
             if parsed.path == "/api/runs":
                 rows = read_jsonl(evidence_path)
                 self.send_json(200, sorted({row.get("run_id") for row in rows if row.get("run_id")})); return
+            if parsed.path == "/api/run-summary":
+                summaries = summarize_runs(read_jsonl(evidence_path))
+                run_id = parse_qs(parsed.query).get("run_id", [None])[0]
+                self.send_json(200, [row for row in summaries if run_id is None or row["run_id"] == run_id]); return
+            if parsed.path in {"/api/reports", "/api/extractions"}:
+                target = reports_path if parsed.path == "/api/reports" else extractions_path
+                run_id = parse_qs(parsed.query).get("run_id", [None])[0]
+                records = [row for row in read_jsonl(target) if run_id is None or row.get("run_id") == run_id]
+                self.send_json(200, records); return
             if parsed.path == "/api/results":
                 run_id = parse_qs(parsed.query).get("run_id", [None])[0]
                 records = [row for row in read_jsonl(results_path) if run_id is None or row.get("run_id") == run_id]
@@ -166,8 +219,6 @@ def make_handler(*, evidence_path: Path, reports_path: Path, extractions_path: P
                 "results": results, "report_processing_latency_ms": report_processing_latencies,
                 "alert_completed_monotonic_ns": time.monotonic_ns()})
     return Handler
-
-DASHBOARD = """<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Agent Trace</title><style>body{font:15px system-ui;max-width:1100px;margin:32px auto;padding:0 18px;color:#17202a}h1{margin-bottom:4px}.muted{color:#667}.grid{display:grid;grid-template-columns:1fr 2fr;gap:24px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f5f7;padding:14px;border-radius:8px;max-height:65vh;overflow:auto}button,select{padding:8px 12px}#demoNotice{display:none;background:#fff4d6;border-left:4px solid #e49b00;padding:10px;margin:14px 0}</style></head><body><h1>Agent Trace</h1><p class='muted'>Local claim and evidence review. Reports are untrusted; verdicts are deterministic.</p><div id='demoNotice'><strong>Demo-only report:</strong> this synthetic report demonstrates the pipeline and is excluded from benchmark metrics.</div><button onclick='load()'>Refresh</button><div class='grid'><section><h2>Runs</h2><pre id='runs'>Loading</pre><label for='runSelect'>Review run: </label><select id='runSelect' onchange='loadResults()'></select><h2>Alerts</h2><pre id='alerts'></pre></section><section><h2>Verification results</h2><pre id='results'></pre></section></div><script>async function loadResults(){let id=document.querySelector('#runSelect').value;let url='/api/results'+(id?'?run_id='+encodeURIComponent(id):'');let r=await fetch(url);let rows=await r.json();document.querySelector('#results').textContent=JSON.stringify(rows,null,2);document.querySelector('#demoNotice').style.display=rows.some(x=>x.demo_only)?'block':'none'}async function load(){let r=await fetch('/api/runs');let runs=await r.json();document.querySelector('#runs').textContent=JSON.stringify(runs,null,2);let s=document.querySelector('#runSelect');let previous=s.value;s.replaceChildren(...runs.map(id=>{let o=document.createElement('option');o.value=id;o.textContent=id;return o}));if(runs.includes(previous))s.value=previous;let a=await fetch('/api/alerts');document.querySelector('#alerts').textContent=JSON.stringify(await a.json(),null,2);await loadResults()}load()</script></body></html>"""
 
 def serve(host: str = "127.0.0.1", port: int = 8765) -> None:
     if host not in {"127.0.0.1", "::1", "localhost"}:
