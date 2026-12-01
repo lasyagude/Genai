@@ -7,6 +7,10 @@ The synthetic report is tagged `demo_only` in the report, result, and alert
 records; it is not a natural agent report and is not included in benchmark
 metrics. This demo does not require an LLM API key.
 
+The review page shows the controlled scenario input, the report output, and
+the deterministic verdict in separate panels. For live model runs, the input
+panel shows the exact system/user prompts captured in that run's record.
+
 ## Start it on Windows
 
 1. Start Docker Desktop and wait until its engine is ready.

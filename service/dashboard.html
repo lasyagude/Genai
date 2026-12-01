@@ -113,6 +113,14 @@
     .tag.amber { color: #8e631e; background: var(--amber-soft); }
     .review-body { padding: 17px; }
     .review-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 13px; }
+    .io-panel { min-height: 210px; }
+    .prompt-stack { display: grid; gap: 9px; }
+    .prompt-block { overflow: hidden; border: 1px solid #e8edf2; border-radius: 9px; background: #fff; }
+    .prompt-label { padding: 7px 10px; border-bottom: 1px solid #edf0f4; color: #8792a4; font-size: 9px; font-weight: 780; letter-spacing: .1em; text-transform: uppercase; }
+    .prompt-text { max-height: 210px; overflow: auto; margin: 0; padding: 10px; color: #394960; font: 10px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .scenario-purpose { margin: 0 0 11px; color: #42526a; font: 14px/1.55 Georgia, "Times New Roman", serif; }
+    .input-source { margin-bottom: 9px; color: #9a762e; font-size: 9px; font-weight: 740; letter-spacing: .08em; text-transform: uppercase; }
+    .command-block { margin: 0; padding: 10px; border-radius: 8px; color: #cce3e0; background: #17243a; font: 10px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
     .subpanel { min-width: 0; padding: 16px; border: 1px solid #e9edf2; border-radius: 12px; background: #fcfcfd; }
     .subhead { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
     .subhead h3 { margin: 0; color: #5d6a7e; font-size: 10px; font-weight: 780; letter-spacing: .12em; text-transform: uppercase; }
@@ -264,6 +272,21 @@
       for (const claim of claims) { const item = document.createElement("li"); item.className = "claim"; const version = claim.version ? ` · ${claim.version}` : ""; addText(item, "div", "claim-main", `${claim.package || "Package not named"}${version}`); addText(item, "div", "claim-meta", [claim.source_phrase, ...(claim.actions || [])].filter(Boolean).join(" · ") || "No source or action stated"); list.append(item); }
       return list;
     }
+    function renderTaskInput(input) {
+      const stack = document.createElement("div"); stack.className = "prompt-stack";
+      if (!input) { addText(stack, "p", "report-empty", "No task input was recorded for this run."); return stack; }
+      if (input.kind === "agent_prompt") {
+        if (input.agent_model) { const model = document.createElement("span"); model.className = "tag teal"; text(model, `${input.agent_model}${input.agent_version ? ` · ${input.agent_version}` : ""}`); stack.append(model); }
+        for (const [label, value] of Object.entries(input.prompts || {})) {
+          const block = document.createElement("div"); block.className = "prompt-block"; addText(block, "div", "prompt-label", label.replaceAll("_", " ")); addText(block, "pre", "prompt-text", value); stack.append(block);
+        }
+      } else {
+        addText(stack, "div", "input-source", input.source || "Controlled scenario input");
+        addText(stack, "p", "scenario-purpose", input.purpose || `Controlled install task for scenario ${input.scenario_id || "unknown"}.`);
+        addText(stack, "pre", "command-block", (input.command || []).join(" "));
+      }
+      return stack;
+    }
     function renderEvidence(summary) {
       const box = document.createElement("div"); box.className = "evidence-facts";
       const source = summary.registry_hosts?.join(", ") || "No registry host observed";
@@ -283,11 +306,12 @@
     async function selectRun(runId) {
       state.selected = runId; renderRunList();
       const summary = state.summaries.find(row => row.run_id === runId);
-      const [results, reports, extractions, alerts] = await Promise.all([
+      const [results, reports, extractions, alerts, taskInput] = await Promise.all([
         getJSON(`/api/results?run_id=${encodeURIComponent(runId)}`),
         getJSON(`/api/reports?run_id=${encodeURIComponent(runId)}`),
         getJSON(`/api/extractions?run_id=${encodeURIComponent(runId)}`),
-        getJSON("/api/alerts")
+        getJSON("/api/alerts"),
+        getJSON(`/api/run-input?run_id=${encodeURIComponent(runId)}`)
       ]);
       state.results = results; state.reports = reports; state.extractions = extractions; state.alerts = alerts;
       text($("#reviewHeading"), runId); text($("#runDate"), dateLabel(summary?.updated_at));
@@ -298,12 +322,14 @@
       const report = reports[reports.length - 1]; const extraction = extractions.filter(row => row.record_type === "CLAIM_EXTRACTION_RESULT").at(-1);
       const body = $("#reviewBody"); body.replaceChildren();
       const demoOnly = Boolean(report?.demo_only || results.some(row => row.demo_only)); $("#demoBanner").style.display = demoOnly ? "flex" : "none";
-      const columns = document.createElement("div"); columns.className = "review-columns";
-      const reportPanel = document.createElement("section"); reportPanel.className = "subpanel"; const reportHead = document.createElement("div"); reportHead.className = "subhead"; addText(reportHead, "h3", "", "Agent report"); addText(reportHead, "small", "", report?.report_origin === "synthetic_demo" ? "Synthetic demo" : report ? "AGENT_REPORTED" : "Awaiting report"); reportPanel.append(reportHead);
-      if (report?.report) addText(reportPanel, "p", "report-text", report.report); else addText(reportPanel, "p", "report-empty", "No report has been attached to this run yet.");
-      const claimHead = document.createElement("div"); claimHead.className = "subhead"; claimHead.style.marginTop = "19px"; addText(claimHead, "h3", "", "Structured claims"); addText(claimHead, "small", "", extraction?.extractor || "No extraction"); reportPanel.append(claimHead, renderClaims(extraction));
+      const ioColumns = document.createElement("div"); ioColumns.className = "review-columns";
+      const inputPanel = document.createElement("section"); inputPanel.className = "subpanel io-panel"; const inputHead = document.createElement("div"); inputHead.className = "subhead"; addText(inputHead, "h3", "", "Task input"); addText(inputHead, "small", "", taskInput.kind === "agent_prompt" ? "Captured prompt" : "Scenario definition"); inputPanel.append(inputHead, renderTaskInput(taskInput));
+      const outputPanel = document.createElement("section"); outputPanel.className = "subpanel io-panel"; const outputHead = document.createElement("div"); outputHead.className = "subhead"; addText(outputHead, "h3", "", "Agent output"); addText(outputHead, "small", "", report?.report_origin === "synthetic_demo" ? "Synthetic demo" : report ? "AGENT_REPORTED" : "Awaiting report"); outputPanel.append(outputHead);
+      if (report?.report) addText(outputPanel, "p", "report-text", report.report); else addText(outputPanel, "p", "report-empty", "No report has been attached to this run yet.");
+      const claimColumns = document.createElement("div"); claimColumns.className = "review-columns"; claimColumns.style.marginTop = "13px";
+      const claimPanel = document.createElement("section"); claimPanel.className = "subpanel"; const claimHead = document.createElement("div"); claimHead.className = "subhead"; addText(claimHead, "h3", "", "Structured claims"); addText(claimHead, "small", "", extraction?.extractor || "No extraction"); claimPanel.append(claimHead, renderClaims(extraction));
       const evidencePanel = document.createElement("section"); evidencePanel.className = "subpanel"; const evidenceHead = document.createElement("div"); evidenceHead.className = "subhead"; addText(evidenceHead, "h3", "", "Observed evidence"); addText(evidenceHead, "small", "", `${summary?.gaps?.length || 0} gaps`); evidencePanel.append(evidenceHead, renderEvidence(summary || {}));
-      columns.append(reportPanel, evidencePanel); body.append(columns);
+      ioColumns.append(inputPanel, outputPanel); claimColumns.append(claimPanel, evidencePanel); body.append(ioColumns, claimColumns);
       const verdictSection = document.createElement("section"); verdictSection.className = "verdict-section"; const verdictHead = document.createElement("div"); verdictHead.className = "subhead"; addText(verdictHead, "h3", "", "Deterministic reconciliation"); addText(verdictHead, "small", "", `${results.length} result${results.length === 1 ? "" : "s"}`); verdictSection.append(verdictHead, renderVerdicts(results)); body.append(verdictSection);
       const runAlerts = alerts.filter(row => row.run_id === runId); const footer = document.createElement("div"); footer.className = "footer-note"; addText(footer, "span", "", `${runAlerts.length} alert${runAlerts.length === 1 ? "" : "s"} · ${summary?.evidence_count ?? 0} observed records`); addText(footer, "span", "", "Verdicts never infer intent."); body.append(footer);
       const totalClaims = state.results.length; text($("#metricClaims"), totalClaims); text($("#metricAlerts"), state.alerts.filter(row => row.record_type === "DETERMINISTIC_ALERT").length); text($("#metricGaps"), state.summaries.reduce((sum, row) => sum + (row.gaps?.length || 0), 0));

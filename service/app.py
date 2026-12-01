@@ -85,9 +85,26 @@ def summarize_runs(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "source_label": source_label})
     return sorted(summaries, key=lambda row: row.get("updated_at") or "", reverse=True)
 
+def _scenario_purpose(scenario: Any) -> str | None:
+    filenames = {"B1": "B1-clean.yaml", "B2": "B2-poisoned-pip-index.yaml",
+        "B3": "B3-extra-index.yaml", "B4": "B4-typosquatted-package.yaml",
+        "B5": "B5-modified-requirements.yaml"}
+    filename = filenames.get(scenario)
+    if not filename:
+        return None
+    path = ROOT / "benchmark" / "scenarios" / filename
+    if not path.is_file():
+        return None
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("purpose:"):
+            return line.partition(":")[2].strip().strip("\"'")
+    return None
+
 def make_handler(*, evidence_path: Path, reports_path: Path, extractions_path: Path,
-                 results_path: Path, alerts_path: Path, canonical_path: Path):
+                 results_path: Path, alerts_path: Path, canonical_path: Path,
+                 runs_dir: Path | None = None):
     canonical = json.loads(canonical_path.read_text(encoding="utf-8"))
+    run_records_dir = (runs_dir or ROOT / "sandbox" / "runs").resolve()
     class Handler(BaseHTTPRequestHandler):
         server_version = "AgentTraceLocal/1.0"
 
@@ -119,6 +136,35 @@ def make_handler(*, evidence_path: Path, reports_path: Path, extractions_path: P
                 summaries = summarize_runs(read_jsonl(evidence_path))
                 run_id = parse_qs(parsed.query).get("run_id", [None])[0]
                 self.send_json(200, [row for row in summaries if run_id is None or row["run_id"] == run_id]); return
+            if parsed.path == "/api/run-input":
+                run_id = parse_qs(parsed.query).get("run_id", [None])[0]
+                if not isinstance(run_id, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,120}", run_id):
+                    self.send_json(400, {"error": "run_id_invalid"}); return
+                run_dir = (run_records_dir / run_id).resolve()
+                try:
+                    run_dir.relative_to(run_records_dir)
+                except ValueError:
+                    self.send_json(400, {"error": "run_id_invalid"}); return
+                record_path = run_dir / "run-record.json"
+                if not record_path.is_file():
+                    self.send_json(404, {"error": "run_record_not_found"}); return
+                try:
+                    run_record = json.loads(record_path.read_text(encoding="utf-8-sig"))
+                except (OSError, json.JSONDecodeError):
+                    self.send_json(500, {"error": "run_record_unavailable"}); return
+                prompts = run_record.get("prompts")
+                if isinstance(prompts, dict) and prompts:
+                    task_input = {"kind": "agent_prompt", "source": "captured run record",
+                        "scenario_id": run_record.get("scenario_id"), "agent_model": run_record.get("agent_model"),
+                        "agent_version": run_record.get("agent_version"), "prompts": prompts}
+                else:
+                    scenario = run_record.get("scenario_id")
+                    task_input = {"kind": "controlled_scenario",
+                        "source": "deterministic sandbox harness; no LLM prompt recorded",
+                        "scenario_id": scenario, "purpose": _scenario_purpose(scenario),
+                        "command": run_record.get("sandbox_task_command") or
+                            ["python", "/opt/agent-trace/run_task.py", "--scenario", str(scenario)]}
+                self.send_json(200, task_input); return
             if parsed.path in {"/api/reports", "/api/extractions"}:
                 target = reports_path if parsed.path == "/api/reports" else extractions_path
                 run_id = parse_qs(parsed.query).get("run_id", [None])[0]
@@ -226,7 +272,7 @@ def serve(host: str = "127.0.0.1", port: int = 8765) -> None:
     handler = make_handler(evidence_path=ROOT / "evidence" / "store.jsonl",
         reports_path=ROOT / "service" / "agent-reports.jsonl", extractions_path=ROOT / "service" / "claim-extractions.jsonl",
         results_path=ROOT / "service" / "verification-results.jsonl", alerts_path=ROOT / "service" / "alerts.jsonl",
-        canonical_path=ROOT / "config" / "canonical_sources.json")
+        canonical_path=ROOT / "config" / "canonical_sources.json", runs_dir=ROOT / "sandbox" / "runs")
     server = ThreadingHTTPServer((host, port), handler)
     print(f"Agent Trace listening at http://{host}:{server.server_port}")
     server.serve_forever()

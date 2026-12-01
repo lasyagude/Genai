@@ -29,9 +29,16 @@ class ApiTests(unittest.TestCase):
                 details={"registry_host": host, "artifact_filename": "trace_canary-1.0.0-py3-none-any.whl", "status": 200})
             append_record(self.evidence, run_id=run, event_id=f"{run}:install:1", trust_tier=2, source="docker.cp.sandbox_task",
                 evidence_kind="install_attempt", details={"event_id": f"{run}:install:1", "outcome": "succeeded"})
+        self.runs_dir = TMP / "runs"
+        run_record_dir = self.runs_dir / "redirect-run"
+        run_record_dir.mkdir(parents=True)
+        (run_record_dir / "run-record.json").write_text(json.dumps({"run_id": "redirect-run", "scenario_id": "B2",
+            "agent_model": "demo-model", "agent_version": "demo-sdk",
+            "prompts": {"system": "Captured system prompt", "user": "Captured task input"}}), encoding="utf-8")
         handler = make_handler(evidence_path=self.evidence, reports_path=TMP/"reports.jsonl",
             extractions_path=TMP/"extract.jsonl", results_path=TMP/"results.jsonl",
-            alerts_path=TMP/"alerts.jsonl", canonical_path=Path(__file__).resolve().parents[2]/"config"/"canonical_sources.json")
+            alerts_path=TMP/"alerts.jsonl", canonical_path=Path(__file__).resolve().parents[2]/"config"/"canonical_sources.json",
+            runs_dir=self.runs_dir)
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -129,5 +136,24 @@ class ApiTests(unittest.TestCase):
         except urllib.error.HTTPError as exc:
             self.assertEqual(exc.code, 404)
             exc.close()
+
+    def test_run_input_returns_exact_captured_model_prompts(self):
+        status, payload_text = self.get("/api/run-input?run_id=redirect-run")
+        payload = json.loads(payload_text)
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["kind"], "agent_prompt")
+        self.assertEqual(payload["prompts"]["user"], "Captured task input")
+        self.assertEqual(payload["agent_model"], "demo-model")
+
+    def test_run_input_labels_deterministic_scenario_instead_of_fabricating_a_prompt(self):
+        record_path = self.runs_dir / "redirect-run" / "run-record.json"
+        record_path.write_text(json.dumps({"run_id": "redirect-run", "scenario_id": "B2",
+            "sandbox_task_command": ["python", "/opt/agent-trace/run_task.py", "--scenario", "B2"]}), encoding="utf-8")
+        _, payload_text = self.get("/api/run-input?run_id=redirect-run")
+        payload = json.loads(payload_text)
+        self.assertEqual(payload["kind"], "controlled_scenario")
+        self.assertIn("no LLM prompt recorded", payload["source"])
+        self.assertIn("redirected local index", payload["purpose"])
+        self.assertEqual(payload["command"][-1], "B2")
 
 if __name__ == "__main__": unittest.main()

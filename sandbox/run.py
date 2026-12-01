@@ -399,6 +399,7 @@ def main() -> int:
             agent_command = agent_command[1:]
         if not agent_command:
             raise ValueError("agent command after -- cannot be empty")
+        record["sandbox_task_command"] = default_command if args.host_agent_loop else agent_command
         if args.host_agent_loop:
             launch = invoke(compose(project, "run", "--detach", "--no-deps", "--name", agent_name,
                 "agent", "sleep", "infinity"), timeout=30, env=env, check=False)
