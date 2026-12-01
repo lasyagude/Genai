@@ -1,5 +1,15 @@
 # Phase 5: claim extraction and reconciliation
 
+## Current held-out model status (2026-12-01)
+
+The user configured the host-only Groq-compatible provider with model
+`openai/gpt-oss-20b`. Groq's official documentation lists this model as
+supporting strict JSON Schema outputs. A live held-out extraction request from
+this host received HTTP 403 with Cloudflare error 1010. The extractor wrote no
+aggregate results; held-out extraction accuracy remains unmeasured. The API key
+was read from the environment and was not printed or persisted. The local demo
+uses the deterministic parser and does not depend on this provider.
+
 ## Implemented
 
 - `config/canonical_sources.json` maps the owned `clean-index.fixture.test` fixture to canonical-source aliases for official PyPI. The fixture is an isolated stand-in, not PyPI.

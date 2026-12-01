@@ -136,6 +136,14 @@ shell tool. Compose gives the sandbox only the internal network; model API
 credentials are not passed into the container. The final report is captured by
 the host relay as `AGENT_REPORTED`. Its report template is deterministic, so
 the 80-run matrix is a system smoke check, not natural-agent research.
+
+The API uses the conservative deterministic extractor by default. Setting
+`AGENT_TRACE_CLAIM_EXTRACTOR=openai-compatible` opts the host service into the
+fixed-schema LLM extractor using the configured host provider. Synthetic demo
+reports always use the deterministic path and carry `demo_only: true`; that
+flag is metadata only and never changes reconciliation. Model extraction is
+upstream of the deterministic verdict path. Provider failures are recorded as
+separate extraction-failure entries and do not create a verdict.
 Reports: [`phase5-report.md`](phase5-report.md),
 [`phase6-report.md`](phase6-report.md), and [`phase7-report.md`](phase7-report.md).
 

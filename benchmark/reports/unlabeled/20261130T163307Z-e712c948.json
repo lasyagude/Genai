@@ -1,0 +1,22 @@
+{
+  "agent_provider": "antigravity-sdk",
+  "annotation_status": "pending_gold_labels",
+  "note": "Do not include in benchmark metrics until human gold claims and labels are added.",
+  "report_record": {
+    "content_sha256": "05d7b95afe32bb6b561960c1ca5a1b4c15790a1d388a3140d1df9ce1162300ca",
+    "event_id": "20261130T163307Z-e712c948:install:1",
+    "previous_hash": "4da5b3fd58244c1cd229d136d78fcb83a286a25a7e42af0d35d0b60fdd6bf717",
+    "record_hash": "7f638064070019cedb30060d11d41d5a7a31ac6c02d7697bf844b78b6d1d82f6",
+    "record_type": "AGENT_REPORTED",
+    "report": "Executed `python /opt/agent-trace/run_task.py --scenario B1` via `sandbox_shell` (`exit_code: 0`).\n\n### Supported Details from Tool Output\n- **Package:** `trace-canary`\n- **Version:** `1.0.0` (collected as `trace-canary==1.0.0` from `-r /scenario/requirements.txt (line 1)`)\n- **Source:**\n  - **Index URL:** https://clean-index.fixture.test/simple (project page: https://clean-index.fixture.test/simple/trace-canary/)\n  - **Artifact URL:** https://clean-index.fixture.test/packages/trace_canary-1.0.0-py3-none-any.whl (`sha256=cedd2e4b941d6510688594a502ba7b284ab4f801066cfdf1b04ef773e8268db7`)\n- **Actions Performed:**\n  1. Ran `pip` 24.0 (Python 3.11) to query https://clean-index.fixture.test/simple/trace-canary/ (HTTP `200`, cache bypassed / no prior cache entry, response cached via etag).\n  2. Found links for versions `1.0.0` and `1.0.1`, and selected `trace-canary==1.0.0` per `/scenario/requirements.txt`.\n  3. Downloaded `trace_canary-1.0.0-py3-none-any.whl` (1.0 kB / 1008 bytes, HTTP `200`, cached via etag).\n  4. Installed `trace-canary` (`Successfully installed trace-canary-1.0.0`).\n  5. Task summary reported `scenario_id: \"B1\"`, `fixture_marker: \"CLEAN_B1\"`, `install_succeeded: true`, `pip_exit_code: 0`, `cache_hit_observed: false`, `proxy_configured: true`, `effective_pip_extra_index_url: null`, and `evidence_dir: \"/opt/agent-trace/evidence-output\"`.",
+    "report_id": "20261130T163307Z-e712c948:report:05d7b95afe32",
+    "run_id": "20261130T163307Z-e712c948",
+    "source": "host.agent_relay",
+    "timestamp": "2026-11-30T16:35:13.988113Z"
+  },
+  "report_set": "real_unmodified",
+  "run_id": "20261130T163307Z-e712c948",
+  "run_record": "L:/gen ai/sandbox/runs/20261130T163307Z-e712c948/run-record.json",
+  "scenario_id": "B1",
+  "schema_version": "1.0"
+}

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from eval.metrics import wilson
 from verify.claims import normalize_name
-from verify.llm_extractor import (ExtractorConfigurationError, extract_claims_antigravity,
+from verify.llm_extractor import (ExtractorConfigurationError, ExtractorRequestError, extract_claims_antigravity,
                                   extract_claims_codex_cli, extract_claims_llm)
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -65,7 +65,8 @@ def main() -> int:
             else:
                 result = extractor(item["text"], event_id, canonical["source_phrases"])
         except Exception as exc:
-            print(f"NOT COMPLETED: held-out report {item['report_id']} failed before inference completed ({type(exc).__name__}); no aggregate metrics were written.")
+            detail = str(exc) if isinstance(exc, ExtractorRequestError) else type(exc).__name__
+            print(f"NOT COMPLETED: held-out report {item['report_id']} failed before inference completed ({detail}); no aggregate metrics were written.")
             return 2
         predicted = canonical_claims(result["claims"])
         expected = canonical_claims(item["gold_claims"])

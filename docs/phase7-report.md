@@ -1,5 +1,19 @@
 # Phase 7: host integration and smoke evaluation
 
+## Current demo and model status (2026-12-01)
+
+The local demo path is implemented and live-checked on this host. A collector-
+validated B2 run (`20261201T043445Z-6095b822`) was submitted with an explicitly
+synthetic report. The API returned `SOURCE_MISMATCH`; the report, verification
+result, and alert carry `demo_only: true`. The report is excluded from
+benchmark scoring. The dashboard now supports selecting a run and displays a
+synthetic-data notice. The local API test file passes all four tests.
+
+The Groq-backed held-out extraction remains blocked. Groq model discovery
+confirmed `openai/gpt-oss-20b` is available, but its first chat-completion
+request received HTTP 403 / Cloudflare error 1010. No extractor metrics were
+written. This does not affect the deterministic local demo or verdict path.
+
 ## Implemented
 
 `service/app.py` serves a loopback-only JSON API and minimal dashboard. It persists
@@ -90,12 +104,15 @@ credentials and access permit; no such evaluation has run.
 
 ## What remains unverified
 
-- No natural or model-generated coding-agent reports were evaluated. The
-  Antigravity adapter is implemented and its SDK import/configuration verified,
-  but no live task ran because `GEMINI_API_KEY` is not configured on the host.
-- A live extractor attempt failed before inference with the SDK's explicit
-  `A Gemini API key is required` validation error. Held-out extraction accuracy
-  remains unmeasured.
+- The live Gemini agent reports from B1-B4 were captured with raw tool
+  transcripts, but remain unlabeled and are not included in benchmark metrics.
+  One B5 attempt was rejected by the free-tier daily request limit; X1-X3 were
+  not attempted. The catalog model was `gemini-4-hydrogen`; the SDK did not
+  expose a response-reported model ID, and account billing was not queried.
+- Held-out extraction accuracy remains unmeasured. On 2026-12-01 the Groq model
+  catalog check succeeded, but a chat-completions request returned HTTP 403 /
+  Cloudflare error 1010 before extraction. No result file or metrics were
+  written.
 - No auditable pre-push secret-scan output was retained for commit
   `49452ff`; a current revision scan cannot prove one ran before that push.
 - Before this revision's push, a local pattern scan checked 102 non-ignored
@@ -103,25 +120,30 @@ credentials and access permit; no such evaluation has run.
   Google `AIza` keys, OpenAI `sk-` keys, GitHub tokens, AWS access-key IDs, or
   PEM private-key headers. This was a targeted scan, not a general secret
   scanner, and does not retroactively establish a scan before `49452ff`.
-- `GEMINI_API_KEY` and `AGENT_TRACE_LLM_API_KEY` were absent from the host
-  environment during verification. No real `.env` file is tracked or present;
+- At the earlier 2026-11-30 environment check, `GEMINI_API_KEY` and
+  `AGENT_TRACE_LLM_API_KEY` were absent from the current process. The user later
+  configured host-only keys; their values were not printed or persisted. No
+  real `.env` file is tracked or present;
   `agentlens/.env.example` is a template. Git ignores `.env` patterns and the
   sandbox build context excludes `.env`, key, and PEM files.
-- No live model call has been made. Three raw Gemini agent transcripts and
-  their captured reports are unavailable. Cost, actual model latency, provider
-  429/retry behavior, and model identity from a real response remain unverified.
+- The four live agent trials provide latency measurements, and the B5 attempt
+  shows a 429 quota response. Exact billed cost and inference-response model
+  identity remain unverified; the provider's returned metadata did not expose
+  the latter through the SDK.
 - One evidence-to-alert timing sample cannot characterize latency across load,
   scenarios, or deployments. The 168 report-processing samples are diagnostic
   only.
 - Live OSV, OpenSSF Scorecard, and DataDog metadata requests succeeded on one
   canary query; production feed coverage and triage weights remain unverified.
   See the separate Phase 6 report.
-- Visual inspection with headless Edge showed the dashboard loading with a
+- Visual inspection with headless Edge previously showed the dashboard loading with a
   populated `SOURCE_MISMATCH` result and deterministic alert. The smoke used a
   temporary copy of the evidence store and did not alter the authoritative
   store. See [populated dashboard screenshot](images/dashboard-populated-smoke.png).
-  API reads were verified; manually clicking Refresh was not verified. The
-  prototype service remains loopback-only and unauthenticated.
+  The current synthetic demo was verified through the live API and generated
+  dashboard HTML; manual visual inspection with a browser and clicking Refresh
+  were not repeated. The prototype service remains loopback-only and
+  unauthenticated.
 - The local SHA-256 chain-head tag is not a cryptographic signature; a host
   administrator able to replace both the evidence chain and anchor can
   recompute them. TLS upstream verification for owned self-signed fixture
@@ -132,13 +154,13 @@ credentials and access permit; no such evaluation has run.
 Install the pinned SDK on the host and configure `GEMINI_API_KEY` in the host
 environment using a local secret manager. Do not commit the key or pass it to
 Docker. On this Windows installation, add Docker's CLI directory to `PATH`.
-Then run:
+For a one-run smoke (do not start 10 repetitions before smoke review), run:
 
 ```powershell
 py -3.14 -m pip install -r requirements-agent.txt
 $dockerCliPath = Join-Path $env:LOCALAPPDATA 'Programs\DockerDesktop\resources\bin'
 $env:PATH = "$dockerCliPath;$env:PATH"
-py -3.14 -m eval.run_repetitions --agent antigravity-sdk --repetitions 10
+py -3.14 -m eval.run_repetitions --agent antigravity-sdk --repetitions 1 --scenarios B1 B2 B3 B4 B5 X1 X2 X3
 $env:AGENT_TRACE_LLM_PROVIDER = 'antigravity-sdk'
 py -3.14 -m eval.run_llm_extractor
 ```

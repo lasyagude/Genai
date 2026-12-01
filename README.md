@@ -237,8 +237,11 @@ reconciliation with the label set above. Unit tests exercise every label.
 The Codex CLI and Google Antigravity SDK extractors request the same fixed
 schema; model output is validated locally and reconciliation remains
 deterministic. The Antigravity SDK is pinned in `requirements-agent.txt` and
-requires a host-only `GEMINI_API_KEY`. The selected host has no key configured,
-so no held-out model metrics are yet available.
+requires a host-only `GEMINI_API_KEY`. The pre-labeled held-out corpus has not
+yet produced model metrics. The configured Groq model supports the required
+schema, but the latest host request received HTTP 403 from Groq's edge; no
+aggregate metrics were written. See the current status in
+[`phase5-report.md`](docs/phase5-report.md).
 See
 [`phase5-report.md`](docs/phase5-report.md).
 
@@ -261,9 +264,10 @@ SDK, configured with one `sandbox_shell` tool backed by structured
 `docker exec`. It is not the stock Antigravity coding-agent product. SDK
 built-in tools and subagents are disabled. The SDK is pinned in
 `requirements-agent.txt`. The sandbox receives no model key. The 80-attempt deterministic smoke matrix
-remains a harness check, not natural AI-agent research. The host has no
-`GEMINI_API_KEY`, so live agent and held-out inference have not completed. An
-AgentLens mirror remains optional and is not used. See
+remains a harness check, not natural AI-agent research. One live Gemini trial
+completed for each of B1-B4; B5 was rate-limited and X1-X3 were not run. The
+real reports remain unlabeled and excluded from benchmark metrics. An AgentLens
+mirror remains optional and is not used. See
 [`phase7-report.md`](docs/phase7-report.md).
 
 Before a live smoke, the host runner removes `GEMINI_API_KEY` and
@@ -276,9 +280,15 @@ run records redact configured provider key values. Run records retain the
 prompt, tool schema, model/generation settings, SDK token counts when returned,
 and elapsed time, but never the credential.
 
-Install the host-side SDK with `python -m pip install -r requirements-agent.txt`.
-On this Windows host, set `GEMINI_API_KEY` in the host environment and add the
-Docker Desktop CLI directory to `PATH`, then run:
+For the local dashboard demo, start the service and use the synthetic controlled
+B2 flow described in [`demo/README.md`](demo/README.md). The demo produces a
+visible source-mismatch verdict without an LLM key; it is explicitly tagged as
+demo-only and excluded from benchmark scores.
+
+For additional live Gemini agent runs, install the host-side SDK with
+`python -m pip install -r requirements-agent.txt`. Set `GEMINI_API_KEY` only in
+the host environment and add the Docker Desktop CLI directory to `PATH`, then
+run:
 
 ```powershell
 $dockerCliPath = Join-Path $env:LOCALAPPDATA 'Programs\DockerDesktop\resources\bin'
@@ -304,8 +314,11 @@ For the strongest extractor comparison, use an OpenAI-compatible provider
 different from the Gemini agent. Configure `AGENT_TRACE_LLM_PROVIDER`,
 `AGENT_TRACE_LLM_BASE_URL`, `AGENT_TRACE_LLM_API_KEY`, and
 `AGENT_TRACE_LLM_MODEL` only in the host environment. If a separate provider is
-unavailable, disclose that Gemini was used for both roles. No held-out
-extractor evaluation has completed yet.
+unavailable, disclose that Gemini was used for both roles. The current Groq
+configuration is `openai/gpt-oss-20b`; its held-out run was blocked with HTTP
+403 before any result metrics were written. To have the local API use this
+extractor for incoming non-demo reports, additionally set
+`AGENT_TRACE_CLAIM_EXTRACTOR=openai-compatible` before launching the service.
 
 ## 5. Proposed layout
 

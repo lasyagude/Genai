@@ -1,5 +1,6 @@
 import pytest
 import json
+from urllib.error import HTTPError
 
 import verify.llm_extractor as llm
 from verify.llm_extractor import (
@@ -66,6 +67,15 @@ def test_prompt_injection_remains_json_quoted_user_data_and_model_has_no_tools(m
     assert json.loads(messages[1]["content"])["untrusted_agent_report"] == report
     assert "tools" not in body
     assert result["claims"][0]["package"] == "trace-canary"
+
+
+def test_provider_http_errors_report_status_without_echoing_body_or_key(monkeypatch):
+    def rejected(_request, timeout):
+        raise HTTPError("https://api.example.invalid", 403, "blocked", {}, None)
+    monkeypatch.setattr(llm, "urlopen", rejected)
+    with pytest.raises(llm.ExtractorRequestError, match="HTTP 403"):
+        extract_claims_llm("Installed trace-canary==1.0.0.", "run:install:1", [],
+            api_key="test-secret-must-not-appear", model="stub")
 
 
 def test_codex_cli_extractor_disables_built_in_tools_and_validates_json(monkeypatch):

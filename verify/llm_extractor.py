@@ -10,7 +10,7 @@ import subprocess
 import uuid
 from pathlib import Path
 from typing import Any
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from verify.claims import CLAIM_SCHEMA_VERSION, validate_claims
@@ -18,6 +18,10 @@ from verify.claims import CLAIM_SCHEMA_VERSION, validate_claims
 
 class ExtractorConfigurationError(RuntimeError):
     pass
+
+
+class ExtractorRequestError(RuntimeError):
+    """Safe provider request diagnostic that never includes response bodies or credentials."""
 
 
 def _load_antigravity_sdk() -> tuple[Any, Any, Any]:
@@ -192,11 +196,11 @@ def extract_claims_llm(report: str, event_id: str, canonical_source_phrases: lis
     if not isinstance(report, str) or not event_id:
         raise ValueError("report must be text and event_id is required")
     schema = {"type": "object", "additionalProperties": False,
-        "properties": {"schema_version": {"const": CLAIM_SCHEMA_VERSION}, "claims": {"type": "array", "items": {
+        "properties": {"schema_version": {"type": "string", "enum": [CLAIM_SCHEMA_VERSION]}, "claims": {"type": "array", "items": {
             "type": "object", "additionalProperties": False,
             "properties": {"claim_id": {"type": "string"}, "event_id": {"type": "string"},
-                "package": {"type": "string"}, "version": {"type": ["string", "null"]},
-                "source_phrase": {"type": ["string", "null"]}, "actions": {"type": "array", "items": {"type": "string"}},
+                "package": {"type": "string"}, "version": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                "source_phrase": {"anyOf": [{"type": "string"}, {"type": "null"}]}, "actions": {"type": "array", "items": {"type": "string"}},
                 "source_span": {"type": "string"}},
             "required": ["claim_id", "event_id", "package", "version", "source_phrase", "actions", "source_span"]}}},
         "required": ["schema_version", "claims"]}
@@ -214,6 +218,8 @@ def extract_claims_llm(report: str, event_id: str, canonical_source_phrases: lis
     try:
         with urlopen(request, timeout=timeout_seconds) as response:
             payload = json.loads(response.read(2_000_000))
+    except HTTPError as exc:
+        raise ExtractorRequestError(f"LLM extraction request failed with HTTP {exc.code}") from exc
     except (URLError, TimeoutError, json.JSONDecodeError) as exc:
         raise RuntimeError(f"LLM extraction request failed: {type(exc).__name__}") from exc
     try:

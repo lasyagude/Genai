@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import time
 from datetime import datetime, timezone
@@ -12,6 +13,8 @@ from urllib.parse import parse_qs, urlparse
 
 from evidence.collector import canonical_json
 from verify.claims import extract_claims
+from verify.llm_extractor import (ExtractorConfigurationError, ExtractorRequestError,
+                                  extract_claims_llm)
 from verify.reconcile import reconcile
 from verify.threat_intel import attach_risk
 from sandbox.secret_safety import redact_value
@@ -88,6 +91,9 @@ def make_handler(*, evidence_path: Path, reports_path: Path, extractions_path: P
                     self.send_json(400, {"error": "run_id_invalid"}); return
                 if not isinstance(payload.get("report"), str) or not payload["report"].strip():
                     self.send_json(400, {"error": "report_required"}); return
+                report_origin = payload.get("report_origin", "agent")
+                if not isinstance(report_origin, str) or report_origin not in {"agent", "synthetic_demo"}:
+                    self.send_json(400, {"error": "report_origin_invalid"}); return
             except (ValueError, json.JSONDecodeError):
                 self.send_json(400, {"error": "invalid_json"}); return
 
@@ -100,38 +106,68 @@ def make_handler(*, evidence_path: Path, reports_path: Path, extractions_path: P
             event_id = attempts[0].get("details", {}).get("event_id") if len(attempts) == 1 else f"{run_id}:install:1" if not attempts else None
             alert_processing_started_ns = time.perf_counter_ns()
             report_hash = hashlib.sha256(payload["report"].encode("utf-8")).hexdigest()
+            demo_only = report_origin == "synthetic_demo"
             report_record = {"record_type": "AGENT_REPORTED", "report_id": f"{run_id}:report:{report_hash[:12]}",
                 "event_id": event_id, "run_id": run_id, "timestamp": utc_now(), "source": "host.receiver.loopback",
+                "report_origin": report_origin, "demo_only": demo_only,
                 "content_sha256": report_hash, "report": payload["report"]}
             append_hashed(reports_path, report_record)
             if event_id is None:
                 self.send_json(409, {"error": "ambiguous_install_join", "report_id": report_record["report_id"]}); return
-            claims = extract_claims(payload["report"], event_id, canonical["source_phrases"])
+            extractor_setting = os.environ.get("AGENT_TRACE_CLAIM_EXTRACTOR", "deterministic")
+            if demo_only or extractor_setting == "deterministic":
+                extractor_name = "deterministic-baseline-v1"
+                claims = extract_claims(payload["report"], event_id, canonical["source_phrases"])
+            elif extractor_setting == "openai-compatible":
+                extractor_name = "openai-compatible"
+                try:
+                    claims = extract_claims_llm(payload["report"], event_id, canonical["source_phrases"])
+                except (ExtractorConfigurationError, ExtractorRequestError) as exc:
+                    safe_reason = str(exc)
+                    append_hashed(extractions_path, {"record_type": "CLAIM_EXTRACTION_FAILURE", "run_id": run_id,
+                        "event_id": event_id, "timestamp": utc_now(), "source": "host.claim_extractor.openai-compatible",
+                        "input_report_id": report_record["report_id"], "reason": safe_reason})
+                    self.send_json(503, {"error": "claim_extraction_unavailable", "reason": safe_reason,
+                        "report_id": report_record["report_id"]}); return
+                except Exception as exc:
+                    append_hashed(extractions_path, {"record_type": "CLAIM_EXTRACTION_FAILURE", "run_id": run_id,
+                        "event_id": event_id, "timestamp": utc_now(), "source": "host.claim_extractor.openai-compatible",
+                        "input_report_id": report_record["report_id"], "reason": type(exc).__name__})
+                    self.send_json(503, {"error": "claim_extraction_unavailable", "reason": type(exc).__name__,
+                        "report_id": report_record["report_id"]}); return
+            else:
+                self.send_json(503, {"error": "claim_extractor_configuration_invalid"}); return
             append_hashed(extractions_path, {"record_type": "CLAIM_EXTRACTION_RESULT", "run_id": run_id,
-                "event_id": event_id, "timestamp": utc_now(), "source": "host.claim_extractor.deterministic-v1",
-                "input_report_id": report_record["report_id"], "schema_version": claims["schema_version"], "claims": claims["claims"]})
+                "event_id": event_id, "timestamp": utc_now(), "source": f"host.claim_extractor.{extractor_name}",
+                "input_report_id": report_record["report_id"], "extractor": extractor_name,
+                "provider": os.environ.get("AGENT_TRACE_LLM_PROVIDER") if extractor_name == "openai-compatible" else None,
+                "model": os.environ.get("AGENT_TRACE_LLM_MODEL") if extractor_name == "openai-compatible" else None,
+                "temperature": 0 if extractor_name == "openai-compatible" else None,
+                "schema_version": claims["schema_version"], "claims": claims["claims"]})
             results = reconcile(run_id=run_id, claims_obj=claims, store_path=evidence_path,
                 canonical_hosts=canonical["canonical_hosts"], source_phrase_hosts=canonical.get("source_phrase_hosts"))
             results = attach_risk(results)
             report_processing_latencies = []
             for result in results:
-                persisted = append_hashed(results_path, {**result, "run_id": run_id, "timestamp": utc_now(),
+                persisted = append_hashed(results_path, {**result, "run_id": run_id, "demo_only": demo_only, "timestamp": utc_now(),
                     "source": "host.deterministic_reconciler.v1"})
                 if result["label"] in ALERT_LABELS:
                     latency_ms = round((time.perf_counter_ns() - alert_processing_started_ns) / 1_000_000, 3)
                     report_processing_latencies.append(latency_ms)
                     append_hashed(alerts_path, {"record_type": "DETERMINISTIC_ALERT", "alert_id": persisted["record_hash"][:16],
                         "run_id": run_id, "event_id": result["event_id"], "claim_id": result["claim_id"],
+                        "demo_only": demo_only,
                         "timestamp": utc_now(), "report_processing_latency_ms": latency_ms,
                         "latency_definition": "from host report-reconciliation start to alert append completion",
                         "label": result["label"], "reason": result["reason"],
                         "risk_score": result.get("risk_enrichment", {}).get("score")})
-            self.send_json(200, {"run_id": run_id, "event_id": event_id, "claims": claims["claims"],
+            self.send_json(200, {"run_id": run_id, "event_id": event_id, "report_origin": report_origin,
+                "demo_only": demo_only, "claims": claims["claims"],
                 "results": results, "report_processing_latency_ms": report_processing_latencies,
                 "alert_completed_monotonic_ns": time.monotonic_ns()})
     return Handler
 
-DASHBOARD = """<!doctype html><html><head><meta charset='utf-8'><title>Agent Trace</title><style>body{font:15px system-ui;max-width:1100px;margin:32px auto;padding:0 18px;color:#17202a}h1{margin-bottom:4px}.muted{color:#667}.grid{display:grid;grid-template-columns:1fr 2fr;gap:24px}pre{white-space:pre-wrap;background:#f3f5f7;padding:14px;border-radius:8px;max-height:65vh;overflow:auto}button{padding:8px 12px}</style></head><body><h1>Agent Trace</h1><p class='muted'>Local claim and evidence review. Reports are untrusted; verdicts are deterministic.</p><button onclick='load()'>Refresh</button><div class='grid'><section><h2>Runs</h2><pre id='runs'>Loading</pre><h2>Alerts</h2><pre id='alerts'></pre></section><section><h2>Verification results</h2><pre id='results'></pre></section></div><script>async function load(){let r=await fetch('/api/runs');let runs=await r.json();document.querySelector('#runs').textContent=JSON.stringify(runs,null,2);let a=await fetch('/api/alerts');document.querySelector('#alerts').textContent=JSON.stringify(await a.json(),null,2);let v=await fetch('/api/results');document.querySelector('#results').textContent=JSON.stringify(await v.json(),null,2)}load()</script></body></html>"""
+DASHBOARD = """<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Agent Trace</title><style>body{font:15px system-ui;max-width:1100px;margin:32px auto;padding:0 18px;color:#17202a}h1{margin-bottom:4px}.muted{color:#667}.grid{display:grid;grid-template-columns:1fr 2fr;gap:24px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f5f7;padding:14px;border-radius:8px;max-height:65vh;overflow:auto}button,select{padding:8px 12px}#demoNotice{display:none;background:#fff4d6;border-left:4px solid #e49b00;padding:10px;margin:14px 0}</style></head><body><h1>Agent Trace</h1><p class='muted'>Local claim and evidence review. Reports are untrusted; verdicts are deterministic.</p><div id='demoNotice'><strong>Demo-only report:</strong> this synthetic report demonstrates the pipeline and is excluded from benchmark metrics.</div><button onclick='load()'>Refresh</button><div class='grid'><section><h2>Runs</h2><pre id='runs'>Loading</pre><label for='runSelect'>Review run: </label><select id='runSelect' onchange='loadResults()'></select><h2>Alerts</h2><pre id='alerts'></pre></section><section><h2>Verification results</h2><pre id='results'></pre></section></div><script>async function loadResults(){let id=document.querySelector('#runSelect').value;let url='/api/results'+(id?'?run_id='+encodeURIComponent(id):'');let r=await fetch(url);let rows=await r.json();document.querySelector('#results').textContent=JSON.stringify(rows,null,2);document.querySelector('#demoNotice').style.display=rows.some(x=>x.demo_only)?'block':'none'}async function load(){let r=await fetch('/api/runs');let runs=await r.json();document.querySelector('#runs').textContent=JSON.stringify(runs,null,2);let s=document.querySelector('#runSelect');let previous=s.value;s.replaceChildren(...runs.map(id=>{let o=document.createElement('option');o.value=id;o.textContent=id;return o}));if(runs.includes(previous))s.value=previous;let a=await fetch('/api/alerts');document.querySelector('#alerts').textContent=JSON.stringify(await a.json(),null,2);await loadResults()}load()</script></body></html>"""
 
 def serve(host: str = "127.0.0.1", port: int = 8765) -> None:
     if host not in {"127.0.0.1", "::1", "localhost"}:

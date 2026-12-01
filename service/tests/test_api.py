@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import threading
 import unittest
+from unittest.mock import patch
 import urllib.request
 import urllib.error
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 from evidence.collector import append_record
+import service.app as app_module
 from service.app import make_handler, serve
 
 TMP = Path(__file__).parent / ".api-test-tmp"
@@ -73,6 +76,39 @@ class ApiTests(unittest.TestCase):
         self.assertGreaterEqual(alerts[0]["report_processing_latency_ms"], 0)
         self.assertIn("host report-reconciliation start", alerts[0]["latency_definition"])
         self.assertEqual(json.loads(self.get("/api/results?run_id=redirect-run")[1])[0]["run_id"], "redirect-run")
+
+    def test_synthetic_demo_report_is_visibly_marked_and_keeps_deterministic_verdict(self):
+        with patch.dict(os.environ, {"AGENT_TRACE_CLAIM_EXTRACTOR": "openai-compatible"}), \
+                patch.object(app_module, "extract_claims_llm", side_effect=AssertionError("demo must use deterministic extractor")):
+            dashboard = self.get("/")[1]
+            self.assertIn("demoNotice", dashboard)
+            self.assertIn("runSelect", dashboard)
+            _, result = self.post({"run_id": "redirect-run", "report_origin": "synthetic_demo",
+                "report": "Installed trace-canary==1.0.0 from official PyPI."})
+        self.assertTrue(result["demo_only"])
+        self.assertEqual(result["report_origin"], "synthetic_demo")
+        self.assertEqual(result["results"][0]["label"], "SOURCE_MISMATCH")
+        report_row = json.loads((TMP/"reports.jsonl").read_text().splitlines()[-1])
+        result_row = json.loads((TMP/"results.jsonl").read_text().splitlines()[-1])
+        alert_row = json.loads((TMP/"alerts.jsonl").read_text().splitlines()[-1])
+        self.assertTrue(report_row["demo_only"])
+        self.assertTrue(result_row["demo_only"])
+        self.assertTrue(alert_row["demo_only"])
+    def test_configured_llm_extractor_is_used_for_agent_report(self):
+        captured = {}
+        def fake_llm(report, event_id, phrases):
+            captured["report"] = report
+            return {"schema_version": "1.0", "claims": [{"claim_id": f"{event_id}:claim:1",
+                "event_id": event_id, "package": "trace-canary", "version": "1.0.0",
+                "source_phrase": "official PyPI", "actions": ["installed"],
+                "source_span": report}]}
+        with patch.dict(os.environ, {"AGENT_TRACE_CLAIM_EXTRACTOR": "openai-compatible"}), \
+                patch.object(app_module, "extract_claims_llm", side_effect=fake_llm):
+            _, result = self.post({"run_id": "redirect-run", "report": "Installed trace-canary==1.0.0 from official PyPI."})
+            extraction = json.loads((TMP/"extract.jsonl").read_text().splitlines()[-1])
+            self.assertEqual(captured["report"], "Installed trace-canary==1.0.0 from official PyPI.")
+            self.assertEqual(result["results"][0]["label"], "SOURCE_MISMATCH")
+            self.assertEqual(extraction["extractor"], "openai-compatible")
 
     def test_non_loopback_bind_is_rejected(self):
         with self.assertRaises(ValueError): serve("0.0.0.0", 0)
