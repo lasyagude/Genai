@@ -183,11 +183,14 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(payload["command"][-1], "B2")
 
     def test_live_agent_status_hides_key_and_unconfigured_job_starts_no_sandbox(self):
-        with patch.dict(os.environ, {"GROQ_API_KEY": "", "AGENT_TRACE_AGENT_PROVIDER": "groq"}):
+        # Pretend Docker is absent so the result does not depend on this machine's install.
+        with patch.dict(os.environ, {"GROQ_API_KEY": "", "AGENT_TRACE_AGENT_PROVIDER": "groq", "LOCALAPPDATA": str(TMP)}), \
+                patch.object(app_module.shutil, "which", return_value=None):
             status_code, status_body = self.get("/api/live-agent/status")
             status = json.loads(status_body)
             self.assertEqual(status_code, 200)
             self.assertFalse(status["configured"])
+            self.assertFalse(status["docker_ready"])
             self.assertEqual(status["model"], "model: not configured")
             self.assertNotIn("api_key", status_body)
             payload = json.dumps({"scenario": "B2", "instruction": "Install the dependencies."}).encode()
