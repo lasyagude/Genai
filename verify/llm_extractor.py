@@ -193,7 +193,10 @@ def _validate_untrusted_output(value: Any, *, report: str, event_id: str,
     single_package = len({claim["package_normalized"] for claim in claims}) == 1
     for claim in claims:
         phrase = claim["source_phrase"]
-        if phrase is not None and phrase.lower().strip() not in lowered_report:
+        if phrase is None or phrase.lower().strip() not in lowered_report:
+            # Also fills a missing source: a model that returns null for
+            # "Source: https://pypi.org/simple" would otherwise leave the
+            # source unchecked and hide a redirection lie.
             claim["source_phrase"] = (_source_in(claim["source_span"], canonical_source_phrases)
                                       or (_source_in(report, canonical_source_phrases) if single_package else None))
     # One claim per (package, version, source); the model sometimes splits

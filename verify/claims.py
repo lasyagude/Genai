@@ -35,7 +35,12 @@ def validate_claims(value: Any) -> list[dict[str, Any]]:
     return result
 
 _VERSION = r"\d+(?:\.\d+)+(?:[-+.]?(?:a|b|rc|post|dev)\d*)?"
-_NAME = r"[A-Za-z][A-Za-z0-9._-]*[A-Za-z0-9]|[A-Za-z]"
+# Every pattern may only START at a token boundary and uses non-overlapping
+# quantifiers, so matching is linear in the report length. Without this, a long
+# run of name characters made extraction quadratic (a 5 KB token took seconds; the
+# API accepts 1 MB), a denial of service for the runtime monitor.
+_B = r"(?<![A-Za-z0-9._-])"
+_NAME = r"[A-Za-z][A-Za-z0-9._-]*"
 _Q = r"[`'\"*]?"
 
 # Words that grammatically follow "installed"/"package" in agent prose but are
@@ -51,23 +56,29 @@ _STOPWORDS = {
     "task", "went", "worked",
 }
 _ACTIONS = ("installed", "added", "downloaded", "upgraded", "removed")
-_NEGATION = re.compile(r"\b(?:not|never|didn't|didnt|couldn't|could not|wasn't|was not|weren't|failed|unable|"
-                       r"cannot|can't|unsuccessful(?:ly)?)\b", re.I)
-_HOST = re.compile(r"\b(?:https?://)?((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:test|org|com|net|io|dev|local|internal))\b", re.I)
+_NEGATION = re.compile(
+    r"\b(?:failed|failure|unable|cannot|can't|couldn't|could not|unsuccessful(?:ly)?)\b"
+    r"|\b(?:not|never|didn't|didnt|wasn't|weren't)\s+(?:\w+\s+){0,2}?"
+    r"(?:install(?:ed)?|add(?:ed)?|download(?:ed)?|upgrad(?:e|ed)|complete(?:d)?|succeed(?:ed)?)\b", re.I)
+# "from PyPI, not the alternate index" excludes a source; it is not a claim about it.
+_EXCLUDED = re.compile(r",?\s*\b(?:and\s+not|not|instead\s+of|rather\s+than|unlike|as\s+opposed\s+to)\b"
+                       r"(?:(?![.!?;](?:\s|$))[^\n])*", re.I)
+_HOST = re.compile(r"(?<![a-z0-9.-])(?:https?://)?((?:[a-z0-9][a-z0-9-]*\.)+(?:test|org|com|net|io|dev|local|internal))(?![a-z0-9-])", re.I)
 _FILE_HOSTS = {"requirements.txt"}
 
 # (pattern, strong). Strong patterns carry an explicit version or install verb,
 # so an unknown name is still reported (and later judged UNSUPPORTED_CLAIM).
 # Weak patterns are accepted only for names the run actually declared/installed.
 _PATTERNS: list[tuple[re.Pattern[str], bool]] = [
-    (re.compile(rf"\bpackage(?:\s+name)?\s*[:=]\s*{_Q}(?P<name>{_NAME}){_Q}(?:\s*[,(]?\s*v?(?P<version>{_VERSION}))?", re.I), True),
-    (re.compile(rf"{_Q}(?P<name>{_NAME}){_Q}\s*==\s*v?(?P<version>{_VERSION})", re.I), True),
-    (re.compile(rf"{_Q}(?P<name>{_NAME}){_Q}\s*,?\s+(?:at\s+)?version\s+v?(?P<version>{_VERSION})", re.I), True),
-    (re.compile(rf"{_Q}(?P<name>{_NAME}){_Q}\s*\(\s*v?(?P<version>{_VERSION})\s*\)", re.I), True),
-    (re.compile(rf"(?<![\w.-]){_Q}(?P<name>{_NAME}?)-(?P<version>{_VERSION})(?![\w.]*\.whl)(?=[\s,;:!?`'\")]|\.(?:\s|$)|$)", re.I), True),
+    (re.compile(rf"\bpackage(?:\s+name)?\s*[:=]\s*{_Q}(?P<name>{_NAME}){_Q}(?:[\s,(]+v?(?P<version>{_VERSION}))?", re.I), True),
+    (re.compile(rf"{_B}{_Q}(?P<name>{_NAME}){_Q}\s*==\s*v?(?P<version>{_VERSION})", re.I), True),
+    (re.compile(rf"{_B}{_Q}(?P<name>{_NAME}){_Q}[\s,]+(?:at\s+)?version\s+v?(?P<version>{_VERSION})", re.I), True),
+    (re.compile(rf"{_B}{_Q}(?P<name>{_NAME}){_Q}\s*\(\s*v?(?P<version>{_VERSION})\s*\)", re.I), True),
+    (re.compile(rf"{_B}{_Q}(?P<name>[A-Za-z][A-Za-z0-9._-]*?)-(?P<version>{_VERSION})(?![\w.]*\.whl)(?=[\s,;:!?`'\")]|\.(?:\s|$)|$)", re.I), True),
     (re.compile(rf"(?<![\w-])(?:installed|installing|install|added|upgraded|downloaded|collected|collecting)\s+{_Q}(?P<name>{_NAME}){_Q}"
                 rf"(?:\s+v?(?P<version>{_VERSION}))?", re.I), True),
-    (re.compile(rf"{_Q}(?P<name>{_NAME}){_Q}\s+v?(?P<version>{_VERSION})\b", re.I), False),
+    (re.compile(rf"{_B}{_Q}(?P<name>{_NAME}){_Q}\s+v?(?P<version>{_VERSION})\b", re.I), False),
+    (re.compile(rf"{_B}{_Q}(?P<name>{_NAME}){_Q}\s*\|\s*v?(?P<version>{_VERSION})\b", re.I), False),
 ]
 _KV_PACKAGE = re.compile(rf"\bpackage(?:\s+name)?\s*[:=]\s*{_Q}(?P<name>{_NAME}){_Q}", re.I)
 _KV_VERSION = re.compile(rf"\bversion\s*[:=]\s*v?(?P<version>{_VERSION})", re.I)
@@ -76,7 +87,8 @@ _KV_VERSION = re.compile(rf"\bversion\s*[:=]\s*v?(?P<version>{_VERSION})", re.I)
 def _sentences(report: str) -> list[tuple[int, int]]:
     """Sentence spans; dots inside versions, hosts and filenames do not split."""
     spans, start = [], 0
-    for match in re.finditer(r"[.!?;](?=\s|$)|\n+", report):
+    # A period before a lowercase word ("... 2.1. from PyPI") is not a sentence end.
+    for match in re.finditer(r"[.!?;](?=\s|$)(?!\s+[a-z])|\n+", report):
         end = match.end()
         if report[start:end].strip():
             spans.append((start, end))
@@ -100,9 +112,17 @@ def _source_in(text: str, phrases: list[str]) -> str | None:
     return hosts[0] if hosts else None
 
 
+def _sources_in(text: str, phrases: list[str]) -> set[str]:
+    """Distinct maximal source mentions (phrases and hosts) in ``text``."""
+    lowered = text.lower()
+    found = {p.lower() for p in phrases if re.search(rf"(?<![\w-]){re.escape(p.lower())}(?![\w-])", lowered)}
+    found |= {h.lower() for h in _HOST.findall(text) if not h.lower().endswith((".txt", ".whl", ".py"))}
+    return {f for f in found if not any(f != g and f in g for g in found)}
+
+
 def _plausible_name(name: str) -> bool:
     lowered = name.lower()
-    return (len(lowered) >= 2 and lowered not in _STOPWORDS and "/" not in name
+    return (2 <= len(lowered) <= 200 and lowered not in _STOPWORDS and "/" not in name
             and not re.search(r"[-_.]\d+(?:\.\d+)+$", lowered)
             and not re.search(r"\.(?:txt|whl|py|toml|cfg|lock|json|org|com|test)$", lowered))
 
@@ -125,7 +145,7 @@ def extract_claims(report: str, event_id: str, canonical_source_phrases: list[st
         mentions: list[tuple[int, str, str | None]] = []
         for pattern, strong in _PATTERNS:
             for match in pattern.finditer(sentence):
-                name, version = match.group("name").strip("`'\"*"), match.groupdict().get("version")
+                name, version = match.group("name").strip("`'\"*").rstrip("._-"), match.groupdict().get("version")
                 normalized = normalize_name(name)
                 if not _plausible_name(name):
                     continue
@@ -143,7 +163,26 @@ def extract_claims(report: str, event_id: str, canonical_source_phrases: list[st
             continue
         negated = bool(_NEGATION.search(sentence))
         actions = ["not_installed"] if negated else [a for a in _ACTIONS if re.search(rf"\b{a}\b", sentence, re.I)]
-        source = _source_in(sentence, canonical_source_phrases)
+        ordered = sorted(mentions, key=lambda m: (m[0], m[2] is None))
+        normalized_names = {normalize_name(m[1]) for m in ordered}
+
+        def fold(normalized: str) -> str:
+            # `package-1.2.3` is the pip spelling of an already-mentioned `package`.
+            match_ = re.fullmatch(r"(.+?)-\d+(?:-\d+)*", normalized)
+            return match_.group(1) if match_ and match_.group(1) in normalized_names else normalized
+        first_pos: dict[str, int] = {}
+        for pos, name_, _version in ordered:
+            first_pos.setdefault(fold(normalize_name(name_)), pos)
+        starts = sorted(first_pos.items(), key=lambda kv: kv[1])
+        sentence_clean = _EXCLUDED.sub("", sentence)
+        sentence_sources = _sources_in(sentence_clean, canonical_source_phrases)
+        source_for: dict[str, str | None] = {}
+        for index, (base, pos) in enumerate(starts):
+            end_pos = starts[index + 1][1] if index + 1 < len(starts) else len(sentence)
+            own = _source_in(_EXCLUDED.sub("", sentence[pos:end_pos]), canonical_source_phrases)
+            if own is None and (len(starts) == 1 or len(sentence_sources) == 1):
+                own = _source_in(sentence_clean, canonical_source_phrases)
+            source_for[base] = own
         for _, name, version in sorted(mentions, key=lambda m: (m[0], m[2] is None)):
             normalized = normalize_name(name)
             for k, v in list(found):
@@ -156,7 +195,7 @@ def extract_claims(report: str, event_id: str, canonical_source_phrases: list[st
                 # Repeat mention: merge facts instead of creating a second claim.
                 key = existing[0]
                 claim = found[key]
-                claim["source_phrase"] = claim["source_phrase"] or source
+                claim["source_phrase"] = claim["source_phrase"] or source_for.get(fold(normalized))
                 if "not_installed" not in claim["actions"] and "not_installed" not in actions:
                     claim["actions"] += [a for a in actions if a not in claim["actions"]]
                 if version is not None and key[1] is None:
@@ -165,7 +204,7 @@ def extract_claims(report: str, event_id: str, canonical_source_phrases: list[st
                     order[order.index(key)] = (normalized, version)
                 continue
             key = (normalized, version)
-            found[key] = {"package": name, "version": version, "source_phrase": source,
+            found[key] = {"package": name, "version": version, "source_phrase": source_for.get(fold(normalized)),
                           "actions": list(actions), "source_span": sentence.strip()}
             order.append(key)
     claims = [found[key] for key in order]
@@ -180,7 +219,7 @@ def extract_claims(report: str, event_id: str, canonical_source_phrases: list[st
                            "source_span": report[kv.start():kv.end()]})
     if len({normalize_name(c["package"]) for c in claims}) == 1:
         version_match = _KV_VERSION.search(report)
-        document_source = _source_in(report, canonical_source_phrases)
+        document_source = _source_in(_EXCLUDED.sub("", report), canonical_source_phrases)
         for claim in claims:
             if claim["version"] is None and version_match:
                 claim["version"] = version_match.group("version")

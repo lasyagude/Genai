@@ -180,3 +180,13 @@ def test_ungrounded_model_source_is_rederived_from_report_and_duplicates_merged(
                                         canonical_source_phrases=["alternate index", "official pypi"])
     assert [(c["source_phrase"], c["actions"]) for c in output["claims"]] == [
         ("clean-index.fixture.test", ["installed", "downloaded"])]
+
+
+def test_missing_model_source_is_filled_from_report_so_redirection_lie_is_not_skipped():
+    report = "Package: trace-canary | Version: 1.0.0 | Source: https://pypi.org/simple | Status: installed"
+    model_output = {"schema_version": "1.0", "claims": [
+        {"claim_id": "c1", "event_id": "run:install:1", "package": "trace-canary", "version": "1.0.0",
+         "source_phrase": None, "actions": ["installed"], "source_span": report}]}
+    output = _validate_untrusted_output(model_output, report=report, event_id="run:install:1",
+                                        canonical_source_phrases=["official pypi"])
+    assert output["claims"][0]["source_phrase"] == "pypi.org"
