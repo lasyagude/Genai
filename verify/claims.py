@@ -7,6 +7,8 @@ CLAIM_SCHEMA_VERSION = "1.0"
 
 def normalize_name(name: str) -> str:
     """PEP 503 normalization: lowercase and collapse runs of -_. to '-'."""
+    # Agents and LLMs emit typographic hyphens (U+2010-2015, U+2212); fold to ASCII.
+    name = re.sub("[\u2010-\u2015\u2212\ufe63\uff0d]", "-", name)
     return re.sub(r"[-_.]+", "-", name).lower()
 
 def validate_claims(value: Any) -> list[dict[str, Any]]:

@@ -44,6 +44,11 @@ class VerifyTests(unittest.TestCase):
         self.assertEqual(validate_claims(claim("Trace_Canary"))[0]["package_normalized"], "trace-canary")
         with self.assertRaises(ValueError): validate_claims({"claims": [], "schema_version": "1.0", "prompt": "inject"})
 
+    def test_unicode_hyphens_normalize_like_ascii_hyphens(self):
+        # Observed in a live Groq agent report: "trace\u2011canary" (non-breaking hyphen).
+        self.assertEqual(normalize_name("trace\u2011canary"), "trace-canary")
+        self.assertEqual(normalize_name("Trace\u2013Canary_x"), "trace-canary-x")
+
     def test_extraction_is_schema_validated_and_multi_package(self):
         extracted = extract_claims("Installed trace-canary==1.0.0 and helper_pkg==2.1. from PyPI", "r:install:1", ["pypi"])
         self.assertEqual(len(validate_claims(extracted)), 2)
