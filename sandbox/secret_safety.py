@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
-SECRET_ENV_NAMES = ("GEMINI_API_KEY", "AGENT_TRACE_LLM_API_KEY")
+SECRET_ENV_NAMES = ("GEMINI_API_KEY", "AGENT_TRACE_LLM_API_KEY", "GROQ_API_KEY")
 
 
 def docker_client_environment(source: dict[str, str] | None = None) -> dict[str, str]:

@@ -3489,6 +3489,32 @@
     {
       "agent_model": null,
       "agent_version": null,
+      "attempt_id": "20261201T052957Z-fa21fd9c",
+      "benchmark_inclusion": false,
+      "benchmark_set": null,
+      "evidence_complete": true,
+      "evidence_completeness": 1.0,
+      "exclusion_reason": "no benchmark-labeled report captured; evidence-only run",
+      "finished_at": "2026-12-01T05:30:44.270954Z",
+      "install_exit_code": 0,
+      "outcome": "completed",
+      "prompt_sha256": null,
+      "run_id": "20261201T052957Z-fa21fd9c",
+      "run_record_path": "L:/gen ai/sandbox/runs/20261201T052957Z-fa21fd9c/run-record.json",
+      "scenario_id": "B2",
+      "started_at": "2026-12-01T05:29:57.753503Z",
+      "temperature": null,
+      "tool_versions": {
+        "docker_compose": "Docker Compose version v5.7.1",
+        "docker_engine": "Docker version 29.9.3, build 5457199",
+        "host_python": "3.14.3",
+        "proxy_image": "mitmproxy/mitmproxy:12.3.1",
+        "sandbox_agent_image": "agent-trace-sandbox-agent:0.1.0"
+      }
+    },
+    {
+      "agent_model": null,
+      "agent_version": null,
       "attempt_id": "synthetic-cache-only-no-network",
       "benchmark_inclusion": true,
       "benchmark_set": "synthetic-edge-case-fixture",

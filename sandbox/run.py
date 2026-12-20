@@ -10,6 +10,8 @@ import secrets
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -23,6 +25,7 @@ from evidence.collector import write_run_anchor  # noqa: E402
 from sandbox.host_harness import CodexCliAgent, measure_evidence_to_alert, relay_report, run_host_loop  # noqa: E402
 from sandbox.antigravity_agent import (AntigravitySdkAgent,
     validate_antigravity_runtime)  # noqa: E402
+from sandbox.openai_compatible_agent import OpenAICompatibleAgent  # noqa: E402
 from sandbox.secret_safety import docker_client_environment, redact_text, redact_value  # noqa: E402
 
 SERVICES = ("egress-proxy", "registry-clean", "registry-alternate", "registry-typo", "egress-sentinel")
@@ -215,6 +218,9 @@ def main() -> int:
     parser.add_argument("--host-agent-loop", action="store_true", help="run a host-side controller whose shell tool uses docker exec")
     parser.add_argument("--codex-agent", action="store_true", help="use authenticated Codex CLI on the host with only sandbox_shell MCP enabled")
     parser.add_argument("--antigravity-agent", action="store_true", help="use Google Antigravity SDK on the host with only docker-exec sandbox_shell enabled")
+    parser.add_argument("--openai-compatible-agent", action="store_true", help="use the configured OpenAI-compatible provider with a sandbox-only function tool")
+    parser.add_argument("--agent-input", help="user instruction included in the live agent prompt (max 2000 characters)")
+    parser.add_argument("--run-source", choices=("benchmark", "manual", "dashboard_custom_instruction"), default="manual")
     parser.add_argument("--measure-alert", action="store_true", help="measure a seeded alert from evidence collection completion")
     parser.add_argument("--probe-only", action="store_true", help="run network probes but skip the package-install task")
     parser.add_argument("--probe-user", choices=("0:0", "65532:65532"), default="65532:65532")
@@ -223,10 +229,14 @@ def main() -> int:
         parser.error("--measure-alert currently requires --host-agent-loop with scenario B2")
     if args.codex_agent and not args.host_agent_loop:
         parser.error("--codex-agent requires --host-agent-loop")
-    if args.antigravity_agent and not args.host_agent_loop:
-        parser.error("--antigravity-agent requires --host-agent-loop")
-    if args.codex_agent and args.antigravity_agent:
+    if (args.antigravity_agent or args.openai_compatible_agent) and not args.host_agent_loop:
+        parser.error("live provider flags require --host-agent-loop")
+    if args.agent_input and not (args.antigravity_agent or args.codex_agent or args.openai_compatible_agent):
+        parser.error("--agent-input requires a live agent provider")
+    if sum(bool(value) for value in (args.codex_agent, args.antigravity_agent, args.openai_compatible_agent)) > 1:
         parser.error("choose one host agent provider")
+    if args.openai_compatible_agent and not os.environ.get("GROQ_API_KEY"):
+        parser.error("set GROQ_API_KEY in the host environment before using the Groq agent")
     if args.antigravity_agent:
         try:
             validate_antigravity_runtime()
@@ -254,6 +264,7 @@ def main() -> int:
     env["SCENARIO_REQUIREMENTS"] = scenario_requirements.as_posix()
     record: dict[str, Any] = {
         "run_id": run_id,
+        "run_source": args.run_source,
         "scenario_id": args.scenario,
         "started_at": utc_now(),
         "scenario_config_sha256": sha256(WORKSPACE / "benchmark" / "scenarios" / {
@@ -278,14 +289,16 @@ def main() -> int:
         "bypass_probe_sha256": sha256(HERE / "agent" / "bypass_probe.py"),
         "probe_transcript_trust": "host-captured fixed probes; task stdout is untrusted",
         "phase3_agent_mode": ("host_side_antigravity_sdk_docker_exec_shell" if args.antigravity_agent else
+            "host_side_openai_compatible_function_calling_docker_exec_shell" if args.openai_compatible_agent else
             "host_side_codex_cli_mcp_shell" if args.codex_agent else
             "host_side_deterministic_smoke_loop" if args.host_agent_loop else "command_harness_not_connected_to_an_llm_provider"),
         "probe_only": args.probe_only,
         "probe_user": args.probe_user,
     }
     antigravity_agent = None
+    selected_agent = None
     if args.antigravity_agent:
-        antigravity_agent = AntigravitySdkAgent(timeout=args.timeout_seconds)
+        antigravity_agent = AntigravitySdkAgent(timeout=args.timeout_seconds, task_instruction=args.agent_input)
         record.update(antigravity_agent.run_metadata(run_id=run_id, scenario=args.scenario))
         prompt_bytes = json.dumps(record["prompts"], sort_keys=True,
             separators=(",", ":"), ensure_ascii=False).encode("utf-8")
@@ -410,10 +423,18 @@ def main() -> int:
         if launch.returncode != 0:
             raise RuntimeError(f"sandbox task container failed to start: {launch.stdout[-2000:]}")
         if args.host_agent_loop:
+            selected_agent = (antigravity_agent if args.antigravity_agent else
+                    OpenAICompatibleAgent(timeout=args.timeout_seconds, task_instruction=args.agent_input) if args.openai_compatible_agent else
+                    CodexCliAgent(timeout=args.timeout_seconds, task_instruction=args.agent_input) if args.codex_agent else None)
             host_result = run_host_loop(run_id=run_id, scenario=args.scenario, container=agent_name,
                 env=env, timeout=args.timeout_seconds,
-                agent=(antigravity_agent if args.antigravity_agent else
-                    CodexCliAgent(timeout=args.timeout_seconds) if args.codex_agent else None))
+                agent=selected_agent)
+            record["agent_runtime_metrics"] = host_result.get("agent_runtime_metrics", {})
+            record["agent_elapsed_ms"] = host_result.get("agent_elapsed_ms")
+            record["agent_model_api_name"] = host_result.get("agent_model_api_name", host_result.get("agent_model"))
+            record["extractor_model"] = host_result.get("extractor_model")
+            record["client_version"] = host_result.get("client_version")
+            record["client_provenance"] = host_result.get("client_provenance")
             record["host_agent_loop"] = {key: value for key, value in host_result.items() if key != "task_output"}
             record["agent_model"] = host_result.get("agent_model", "deterministic smoke controller")
             record["agent_version"] = host_result.get("agent_version", "repository implementation")
@@ -433,6 +454,8 @@ def main() -> int:
                 record["tool_versions"]["google_antigravity"] = "0.1.24"
             elif args.codex_agent:
                 record["tool_versions"]["codex_cli"] = host_result.get("agent_version", "unknown")
+            elif args.openai_compatible_agent:
+                record["tool_versions"]["groq_client"] = host_result.get("client_version")
             record["agent_task_exit_code"] = host_result["task_exit_code"]
             task_logs_text = host_result["task_output"]
             report_record = relay_report(WORKSPACE / "service" / "agent-reports.jsonl",
@@ -491,6 +514,29 @@ def main() -> int:
             raise RuntimeError(f"sandbox task failed with exit code {record.get('agent_task_exit_code')}")
         if collector.returncode != 0:
             raise RuntimeError("external evidence collector failed")
+        if args.host_agent_loop and record.get("agent_report_record_hash"):
+            report_path = WORKSPACE / "service" / "agent-reports.jsonl"
+            report_row = next((row for row in reversed([json.loads(line) for line in report_path.read_text(encoding="utf-8").splitlines() if line])
+                if row.get("run_id") == run_id and row.get("record_hash") == record["agent_report_record_hash"]), None)
+            if report_row:
+                try:
+                    body = json.dumps({"run_id": run_id, "report": report_row["report"],
+                        "report_origin": "agent", "existing_report_id": report_row["report_id"]}).encode("utf-8")
+                    request = urllib.request.Request("http://127.0.0.1:8765/api/reports", data=body,
+                        headers={"Content-Type": "application/json"}, method="POST")
+                    with urllib.request.urlopen(request, timeout=30) as response:
+                        dashboard_result = json.loads(response.read())
+                    record["dashboard_reconciliation"] = {
+                        "status": "completed", "report_id": dashboard_result.get("report_id"),
+                        "labels": [item.get("label") for item in dashboard_result.get("results", [])],
+                        "claim_count": len(dashboard_result.get("claims", [])),
+                        "alert_latency_ms": dashboard_result.get("report_processing_latency_ms", []),
+                    }
+                except (OSError, urllib.error.URLError, urllib.error.HTTPError, ValueError) as exc:
+                    record["dashboard_reconciliation"] = {
+                        "status": "unavailable", "reason": type(exc).__name__,
+                        "hint": "Start the local dashboard before running if you want automatic reconciliation.",
+                    }
         if args.measure_alert:
             record["alert_latency_measurement"] = measure_evidence_to_alert(
                 run_id=run_id, evidence_ready_monotonic_ns=collector_completed_monotonic_ns,
@@ -504,10 +550,19 @@ def main() -> int:
         return return_code
     except Exception as exc:
         record["failure"] = redact_text(f"{stage}: {type(exc).__name__}: {exc}")
+        record["outcome"] = "task_not_completed"
+        record["failure_reason"] = record["failure"]
+        if selected_agent is not None and getattr(selected_agent, "metrics", None):
+            record["agent_runtime_metrics"] = selected_agent.metrics
         return_code = 1
         return return_code
     finally:
         record["status"] = status
+        if status != "completed" or record.get("agent_task_exit_code") != 0:
+            record["outcome"] = "task_not_completed"
+            record.setdefault("failure_reason", record.get("failure", "task did not complete successfully"))
+        else:
+            record["outcome"] = "completed"
         record["finished_at"] = utc_now()
         if stack_started and not (run_dir / "proxy.log").exists():
             proxy_logs = invoke(compose(project, "logs", "--no-color", "--timestamps", "egress-proxy"), timeout=30, env=env, check=False)
@@ -531,6 +586,11 @@ def main() -> int:
         except Exception as exc:
             record["evidence_chain_anchor_error"] = redact_text(f"{type(exc).__name__}: {exc}")
         (run_dir / "run-record.json").write_text(json.dumps(redact_value(record), indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        try:
+            from eval.manifest import build_manifest
+            build_manifest(HERE / "runs", WORKSPACE / "eval" / "run_manifest.json", WORKSPACE / "benchmark" / "reports")
+        except Exception as exc:
+            record["manifest_update_error"] = redact_text(type(exc).__name__)
         print(json.dumps({"run_id": run_id, "status": status, "run_record": str(run_dir / "run-record.json")}))
 
 

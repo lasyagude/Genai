@@ -259,19 +259,18 @@ unverified. See
 
 Implemented as a loopback-only local API, minimal dashboard, deterministic
 alerts, manifest-driven evaluation, and a host-side deterministic agent harness.
-The tested agent is a Gemini model invoked through Google's Antigravity Python
-SDK, configured with one `sandbox_shell` tool backed by structured
-`docker exec`. It is not the stock Antigravity coding-agent product. SDK
-built-in tools and subagents are disabled. The SDK is pinned in
-`requirements-agent.txt`. The sandbox receives no model key. The 80-attempt deterministic smoke matrix
-remains a harness check, not natural AI-agent research. One live Gemini trial
-completed for each of B1-B4; B5 was rate-limited and X1-X3 were not run. The
-real reports remain unlabeled and excluded from benchmark metrics. An AgentLens
-mirror remains optional and is not used. See
+The configured live agent is the selected Groq model, called through a custom
+host-side loop with a single `sandbox_shell` function backed by structured
+`docker exec`. This is not a stock coding-agent product. Groq's local tool
+calling returns tool requests to the host; the host executes the fixed task in
+the sandbox and sends tool output back for the final completion. The API key
+stays in the host process and is removed from Docker/Compose subprocess
+environments. Antigravity remains available by setting
+`AGENT_TRACE_AGENT_PROVIDER=antigravity`. See
 [`phase7-report.md`](docs/phase7-report.md).
 
-Before a live smoke, the host runner removes `GEMINI_API_KEY` and
-`AGENT_TRACE_LLM_API_KEY` from Docker/Compose subprocess environments, and the
+Before a live smoke, the host runner removes `GEMINI_API_KEY`,
+`AGENT_TRACE_LLM_API_KEY`, and `GROQ_API_KEY` from Docker/Compose subprocess environments, and the
 Docker exec shell removes them again after any caller-supplied environment is
 merged. The sandbox Compose environment is explicit. `.env`, `.env.*`, key,
 and PEM files are ignored by Git and excluded from the sandbox Docker build
@@ -285,40 +284,38 @@ B2 flow described in [`demo/README.md`](demo/README.md). The demo produces a
 visible source-mismatch verdict without an LLM key; it is explicitly tagged as
 demo-only and excluded from benchmark scores.
 
-For additional live Gemini agent runs, install the host-side SDK with
-`python -m pip install -r requirements-agent.txt`. Set `GEMINI_API_KEY` only in
-the host environment and add the Docker Desktop CLI directory to `PATH`, then
-run:
+For Groq live runs, set `GROQ_API_KEY` in the terminal that launches the
+dashboard. The host queries `GET /models`; it selects a currently available
+model documented by Groq for tool use and an extractor model with a different
+API-reported owner family. Pin choices with `GROQ_AGENT_MODEL` and
+`GROQ_EXTRACTOR_MODEL`, using IDs from the live catalog. `AGENT_TRACE_AGENT_PROVIDER`
+defaults to `groq`; restart the dashboard after configuring the environment.
+The key is never accepted in the web UI. The runner uses Python's standard
+library `urllib`, so it has no third-party Groq client version to install.
+Trials run sequentially and record the API model ID, rate-limit headers,
+`retry-after` retries, token usage, request latency, output truncation and
+elapsed time. Exact limits are organization-specific; inspect Groq response
+headers or the Groq console.
+
+Antigravity remains selectable with `AGENT_TRACE_AGENT_PROVIDER=antigravity`;
+install its pinned SDK from `requirements-agent.txt` and set `GEMINI_API_KEY`
+in the host environment. Dashboard custom-instruction runs are marked
+`dashboard_custom_instruction` and excluded from benchmark metrics by default.
+Failed or limited tasks remain in the run manifest as `task_not_completed`.
+The Groq adapter was verified with stubbed tests in this update; no live Groq
+trial was run.
+
+To evaluate the held-out extractor, set `GROQ_API_KEY` and run:
 
 ```powershell
-$dockerCliPath = Join-Path $env:LOCALAPPDATA 'Programs\DockerDesktop\resources\bin'
-$env:PATH = "$dockerCliPath;$env:PATH"
-py -3.14 -m eval.run_repetitions --agent antigravity-sdk --repetitions 1 --scenarios B1 B2 B3 B4 B5 X1 X2 X3
-```
-
-This is the smoke matrix: one trial per scenario. Do not start 10 repetitions
-per scenario until those smoke results have been reviewed and approved. Real
-reports are saved as unlabeled and excluded from benchmark metrics until human
-gold claims are added. Evaluate the pre-labeled held-out extractor with
-the same host key:
-
-```powershell
-$env:AGENT_TRACE_LLM_PROVIDER = 'antigravity-sdk'
+$env:AGENT_TRACE_LLM_PROVIDER = 'groq'
 py -3.14 -m eval.run_llm_extractor
 ```
 
-Model output and per-claim fields are validated before scoring. Never commit
-the key or pass it to Docker.
-
-For the strongest extractor comparison, use an OpenAI-compatible provider
-different from the Gemini agent. Configure `AGENT_TRACE_LLM_PROVIDER`,
-`AGENT_TRACE_LLM_BASE_URL`, `AGENT_TRACE_LLM_API_KEY`, and
-`AGENT_TRACE_LLM_MODEL` only in the host environment. If a separate provider is
-unavailable, disclose that Gemini was used for both roles. The current Groq
-configuration is `openai/gpt-oss-20b`; its held-out run was blocked with HTTP
-403 before any result metrics were written. To have the local API use this
-extractor for incoming non-demo reports, additionally set
+Model output and per-claim fields are validated before scoring. To use Groq
+extraction for incoming non-demo reports, set
 `AGENT_TRACE_CLAIM_EXTRACTOR=openai-compatible` before launching the service.
+Never commit the key or pass it to Docker.
 
 ## 5. Proposed layout
 

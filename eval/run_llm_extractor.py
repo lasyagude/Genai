@@ -26,21 +26,21 @@ def main() -> int:
     corpus = json.loads(source.read_text(encoding="utf-8"))
     if not corpus.get("corpus_provenance", "").startswith("Human-labeled"):
         raise SystemExit("held-out corpus must have pre-extraction label provenance")
-    provider = os.environ.get("AGENT_TRACE_LLM_PROVIDER", "openai-compatible")
+    provider = os.environ.get("AGENT_TRACE_LLM_PROVIDER", "groq")
     if provider == "antigravity-sdk":
         extractor = extract_claims_antigravity
         model = os.environ.get("AGENT_TRACE_ANTIGRAVITY_MODEL")
     elif provider == "codex-cli":
         extractor = extract_claims_codex_cli
         model = os.environ.get("AGENT_TRACE_LLM_MODEL")
-    elif provider == "openai-compatible":
-        if not os.environ.get("AGENT_TRACE_LLM_API_KEY") or not os.environ.get("AGENT_TRACE_LLM_MODEL"):
-            print("NOT RUN: configure a provider and model; no model call was made.")
+    elif provider in {"groq", "openai-compatible"}:
+        if not os.environ.get("GROQ_API_KEY"):
+            print("NOT RUN: configure GROQ_API_KEY on the host; no model call was made.")
             return 2
         extractor = extract_claims_llm
-        model = os.environ["AGENT_TRACE_LLM_MODEL"]
+        model = os.environ.get("GROQ_EXTRACTOR_MODEL")
     else:
-        raise SystemExit("AGENT_TRACE_LLM_PROVIDER must be antigravity-sdk, codex-cli, or openai-compatible")
+        raise SystemExit("AGENT_TRACE_LLM_PROVIDER must be groq, antigravity-sdk, or codex-cli")
     if provider == "antigravity-sdk":
         if not os.environ.get("GEMINI_API_KEY"):
             print("NOT RUN: set GEMINI_API_KEY on the host; no Antigravity session or model call was made.")

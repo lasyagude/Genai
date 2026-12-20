@@ -67,6 +67,8 @@ def test_prompt_injection_remains_json_quoted_user_data_and_model_has_no_tools(m
     assert json.loads(messages[1]["content"])["untrusted_agent_report"] == report
     assert "tools" not in body
     assert result["claims"][0]["package"] == "trace-canary"
+    # Groq's edge rejects urllib's default User-Agent (HTTP 403 / error 1010).
+    assert captured["request"].get_header("User-agent") == llm.HTTP_USER_AGENT
 
 
 def test_provider_http_errors_report_status_without_echoing_body_or_key(monkeypatch):

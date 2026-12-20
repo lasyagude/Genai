@@ -28,11 +28,14 @@ def build_manifest(runs_dir: Path, output: Path, corpus_path: Path | None = None
             continue
         scenario = record.get("scenario") or record.get("scenario_id") or (record.get("agent_task_summary") or {}).get("scenario_id")
         run_id = record.get("run_id", record_path.parent.name)
-        outcome = record.get("status", "unknown")
+        outcome = record.get("outcome") or record.get("status", "unknown")
         validation = record.get("collector_validation") or {}
         completed = outcome == "completed" and record.get("agent_task_exit_code") == 0 and bool(validation)
         exclusion = None
-        if scenario not in SCENARIOS:
+        dashboard_custom = record.get("run_source") == "dashboard_custom_instruction"
+        if dashboard_custom:
+            exclusion = "dashboard custom instructions are excluded from benchmark metrics by default"
+        elif scenario not in SCENARIOS:
             exclusion = "not a B1-B5 or extra-path install attempt"
         elif not completed:
             exclusion = "install or evidence collection did not complete successfully"
@@ -44,14 +47,16 @@ def build_manifest(runs_dir: Path, output: Path, corpus_path: Path | None = None
         attempts.append({
             "attempt_id": run_id, "run_id": run_id, "scenario_id": scenario,
             "started_at": record.get("started_at"), "finished_at": record.get("finished_at"),
-            "outcome": outcome, "install_exit_code": record.get("agent_task_exit_code"),
+            "outcome": "task_not_completed" if not completed else outcome,
+            "failure_reason": record.get("failure_reason") or record.get("failure"),
+            "run_source": record.get("run_source", "manual"), "install_exit_code": record.get("agent_task_exit_code"),
             "evidence_complete": completed,
             "agent_model": record.get("agent_model"), "agent_version": record.get("agent_version"),
             "temperature": record.get("temperature"), "prompt_sha256": record.get("prompt_sha256"),
             "tool_versions": record.get("tool_versions", {}),
             "evidence_completeness": (validation.get("completeness") or {}).get("captured_required_tier2_fraction"),
-            "benchmark_inclusion": bool(completed and run_id in corpus_run_ids),
-            "benchmark_set": "human-authored-controlled-report-corpus" if completed and run_id in corpus_run_ids else None,
+            "benchmark_inclusion": bool(completed and run_id in corpus_run_ids and not dashboard_custom),
+            "benchmark_set": "human-authored-controlled-report-corpus" if completed and run_id in corpus_run_ids and not dashboard_custom else None,
             "exclusion_reason": exclusion,
             "run_record_path": str(record_path).replace("\\", "/"),
         })

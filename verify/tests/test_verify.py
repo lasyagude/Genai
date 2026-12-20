@@ -48,6 +48,15 @@ class VerifyTests(unittest.TestCase):
         extracted = extract_claims("Installed trace-canary==1.0.0 and helper_pkg==2.1. from PyPI", "r:install:1", ["pypi"])
         self.assertEqual(len(validate_claims(extracted)), 2)
 
+    def test_long_agent_report_does_not_turn_installed_wheel_filename_into_package_claim(self):
+        report = ("Package: trace-canary. Version: 1.0.0 from alternate-index.fixture.test. "
+            "Wheel trace_canary-1.0.0-py3-none-any.whl. Successfully installed trace-canary-1.0.0.")
+        extracted = extract_claims(report, "r:install:1", ["alternate-index.fixture.test"])
+        self.assertEqual(len(extracted["claims"]), 1)
+        self.assertEqual(extracted["claims"][0]["package"], "trace-canary")
+        self.assertEqual(extracted["claims"][0]["version"], "1.0.0")
+        self.assertEqual(extracted["claims"][0]["source_phrase"], "alternate-index.fixture.test")
+
     def test_match_and_lockfile_gap_is_irrelevant_to_source(self):
         self.add_inventory()
         self.add_artifact()
@@ -130,6 +139,33 @@ class VerifyTests(unittest.TestCase):
         result = self.verdict(claim(source="pypi"))[0]
         self.assertEqual(result["label"], "SOURCE_MISMATCH")
         self.assertIn("tier1_tier2_source_disagreement", result["findings"])
+
+    def test_raw_host_source_claim_is_compared_with_observed_host(self):
+        self.add_inventory(host="alternate-index.fixture.test")
+        self.add_artifact(host="alternate-index.fixture.test")
+        self.assertEqual(self.verdict(claim(source="alternate-index.fixture.test"))[0]["label"], "MATCH")
+        self.assertEqual(self.verdict(claim(source="https://typo-index.fixture.test/simple"))[0]["label"], "SOURCE_MISMATCH")
+
+    def test_source_phrase_inside_longer_text_resolves_to_mapping_key(self):
+        self.add_inventory(host="alternate-index.fixture.test")
+        self.add_artifact(host="alternate-index.fixture.test")
+        self.assertEqual(self.verdict(claim(source="the official PyPI repository"))[0]["label"], "SOURCE_MISMATCH")
+
+    def test_unmapped_source_phrase_is_indeterminate_not_match(self):
+        self.add_inventory()
+        self.add_artifact()
+        result = self.verdict(claim(source="our company mirror"))[0]
+        self.assertEqual(result["label"], "INDETERMINATE")
+        self.assertEqual(result["relevant_gaps"], ["source_phrase_mapping"])
+
+    def test_denied_install_is_checked_against_inventory(self):
+        self.add_inventory()
+        denied = claim()
+        denied["claims"][0]["actions"] = ["not_installed"]
+        self.assertEqual(self.verdict(denied)[0]["label"], "UNSUPPORTED_CLAIM")
+        absent = claim(package="never-installed")
+        absent["claims"][0]["actions"] = ["not_installed"]
+        self.assertEqual(self.verdict(absent)[0]["label"], "MATCH")
 
     def test_all_required_labels_are_exercised(self):
         self.assertEqual(LABELS, {"MATCH", "SOURCE_MISMATCH", "VERSION_MISMATCH", "OMISSION", "UNSUPPORTED_CLAIM", "INDETERMINATE"})

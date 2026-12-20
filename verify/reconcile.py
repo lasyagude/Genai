@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
+from urllib.parse import urlsplit
 from typing import Any
 
 from evidence.collector import verify_store
@@ -15,6 +17,30 @@ CLAIM_EVIDENCE_REQUIREMENTS = {
     "source": {"artifact_provenance": {"registry_response", "registry_request_response", "artifact_identity", "unattributed_proxy_traffic"}},
     "action": {"install_attempt": {"install-summary.json"}},
 }
+
+_HOST_LIKE = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$")
+
+
+def resolve_source_phrase(phrase: str, source_phrase_hosts: dict[str, list[str]] | None) -> tuple[str, set[str]] | None:
+    """Map a claimed source to (mapping key, hosts); None when it cannot be resolved.
+
+    Exact keys win, then the longest key contained in the phrase on word
+    boundaries ("the official PyPI repository" -> "official pypi"), then a
+    literal hostname or URL in the phrase.
+    """
+    lowered = phrase.lower().strip()
+    mapping = source_phrase_hosts or {}
+    if lowered in mapping:
+        return lowered, set(mapping[lowered])
+    contained = [key for key in mapping if re.search(rf"(?<![\w-]){re.escape(key)}(?![\w-])", lowered)]
+    if contained:
+        key = max(contained, key=len)
+        return key, set(mapping[key])
+    host = urlsplit(lowered).hostname if "://" in lowered else lowered.split("/", 1)[0]
+    if host and _HOST_LIKE.match(host):
+        return host, {host}
+    return None
+
 
 def _evidence(run_id: str, path: Path) -> dict[str, Any]:
     rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
@@ -77,8 +103,6 @@ def reconcile(*, run_id: str, claims_obj: dict[str, Any], store_path: Path,
         label, reason = "MATCH", "Claim is supported by available evidence."
         relevant_gaps: list[str] = []
         findings: list[str] = []
-        if ev["ambiguous_install_join"]:
-            label, reason, relevant_gaps = "INDETERMINATE", "Run-level evidence cannot be assigned to this install event.", ["install_event_join"]
         event_id_mismatch = bool(ev["install_event_ids"] and claim["event_id"] not in ev["install_event_ids"])
         if ev["ambiguous_install_join"]:
             label, reason, relevant_gaps = "INDETERMINATE", "Run-level evidence cannot be assigned to this install event.", ["install_event_join"]
@@ -89,12 +113,21 @@ def reconcile(*, run_id: str, claims_obj: dict[str, Any], store_path: Path,
         source_tier_disagreement = bool(ev["tier_hosts"][1] and ev["tier_hosts"][2] and ev["tier_hosts"][1] != ev["tier_hosts"][2])
         if source_tier_disagreement:
             findings.append("tier1_tier2_source_disagreement")
-        if row is None:
+        negated = "not_installed" in [a.lower() for a in claim["actions"]]
+        if negated and label == "MATCH":
+            # The report denies installing the package; check the denial itself.
+            if "installed-packages.json" in ev["gaps"]:
+                label, reason, relevant_gaps = "INDETERMINATE", "Installed-package inventory is missing.", ["installed-packages.json"]
+            elif row is None:
+                reason = "Report says the package was not installed; captured inventory agrees."
+            else:
+                label, reason = "UNSUPPORTED_CLAIM", "Report says the package was not installed, but captured inventory shows it installed."
+        elif row is None:
             if "installed-packages.json" in ev["gaps"]:
                 label, reason, relevant_gaps = "INDETERMINATE", "Installed-package inventory is missing.", ["installed-packages.json"]
             else:
                 label, reason = "UNSUPPORTED_CLAIM", "Claimed package is absent from captured installed inventory."
-        if label == "MATCH" and claim["actions"]:
+        if label == "MATCH" and claim["actions"] and not negated:
             attempts = [r.get("details", {}) for r in ev["rows"] if r.get("evidence_kind") == "install_attempt"
                         and r.get("event_id") == claim["event_id"]]
             if not attempts:
@@ -106,7 +139,7 @@ def reconcile(*, run_id: str, claims_obj: dict[str, Any], store_path: Path,
                 label, reason, relevant_gaps = "INDETERMINATE", "Action claim requires install-attempt evidence, which is missing.", ["install-summary.json"]
             elif attempts and "installed" in [a.lower() for a in claim["actions"]] and attempts[-1].get("outcome") != "succeeded":
                 label, reason = "UNSUPPORTED_CLAIM", "Report claims a successful install but matching attempt did not succeed."
-        if label == "MATCH" and claim["version"]:
+        if label == "MATCH" and claim["version"] and not negated:
             # Tier 1 artifact metadata has precedence; inventory remains an independent Tier 2 observation.
             observed_version = ev["artifact_versions"].get(package) or (row or {}).get("version")
             tier_conflict = bool(ev["artifact_versions"].get(package) and (row or {}).get("version") and ev["artifact_versions"][package] != row.get("version"))
@@ -119,7 +152,7 @@ def reconcile(*, run_id: str, claims_obj: dict[str, Any], store_path: Path,
             if tier_conflict:
                 reason += " Tier 1 artifact and Tier 2 inventory disagree; Tier 1 controls the verdict."
                 findings.append("tier1_tier2_version_disagreement")
-        if label == "MATCH" and claim["source_phrase"]:
+        if label == "MATCH" and claim["source_phrase"] and not negated:
             hosts = ev["artifact_hosts"]
             origins = ev["tier2_origins"].get(package, [])
             if not ev["artifact_hosts"] and origins:
@@ -134,9 +167,8 @@ def reconcile(*, run_id: str, claims_obj: dict[str, Any], store_path: Path,
                 source_gaps.add("registry_request_response")
             if not hosts and not origins or source_gaps:
                 label, reason, relevant_gaps = "INDETERMINATE", "Source claim requires artifact provenance, which is absent or incomplete.", sorted(source_gaps or ({"registry_request_response"} if "registry_request_response" in ev["gaps"] else set()))
-            elif source_phrase_hosts and claim["source_phrase"].lower() in source_phrase_hosts:
-                claimed_hosts = set(source_phrase_hosts[claim["source_phrase"].lower()])
-                phrase = claim["source_phrase"].lower()
+            elif source_phrase_hosts and (resolved := resolve_source_phrase(claim["source_phrase"], source_phrase_hosts)):
+                phrase, claimed_hosts = resolved
                 file_origin = any(origin.startswith("file:") for origin in origins)
                 direct_origin = bool(origins)
                 matched = (phrase == "local file" and file_origin) or (phrase == "direct url" and direct_origin) or (bool(claimed_hosts) and bool(claimed_hosts.intersection(hosts)))
@@ -144,6 +176,8 @@ def reconcile(*, run_id: str, claims_obj: dict[str, Any], store_path: Path,
                     label, reason = "SOURCE_MISMATCH", f"Claimed source phrase resolves to {sorted(claimed_hosts)}; observed Tier 1 artifact host(s): {sorted(hosts)}."
             elif canonical_hosts and claim["source_phrase"].lower() in {"pypi", "official pypi", "python package index", "canonical index", "official index"} and not any(host in canonical_hosts for host in hosts):
                 label, reason = "SOURCE_MISMATCH", f"Canonical-source claim conflicts with Tier 1 hosts: {sorted(hosts)}."
+            elif source_phrase_hosts:
+                label, reason, relevant_gaps = "INDETERMINATE", f"Claimed source {claim['source_phrase']!r} does not map to a known registry host.", ["source_phrase_mapping"]
             elif source_tier_disagreement:
                 reason = "Tier 1 and Tier 2 source observations disagree; Tier 1 controls the verdict."
         if not chain_status["valid"]:

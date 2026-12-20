@@ -16,6 +16,11 @@ from urllib.request import Request, urlopen
 from verify.claims import CLAIM_SCHEMA_VERSION, validate_claims
 
 
+# Python's default "Python-urllib/x.y" User-Agent is rejected by Groq's
+# Cloudflare edge with HTTP 403 / error 1010, so always send a client name.
+HTTP_USER_AGENT = "agent-trace/1.0"
+
+
 class ExtractorConfigurationError(RuntimeError):
     pass
 
@@ -188,11 +193,17 @@ def extract_claims_llm(report: str, event_id: str, canonical_source_phrases: lis
     Report content is JSON-encoded as data. The model has no tools; its output is
     untrusted and must pass local validation before deterministic reconciliation.
     """
-    key = api_key or os.environ.get("AGENT_TRACE_LLM_API_KEY")
-    endpoint = (base_url or os.environ.get("AGENT_TRACE_LLM_BASE_URL", "https://api.openai.com/v1")).rstrip("/")
-    chosen_model = model or os.environ.get("AGENT_TRACE_LLM_MODEL")
-    if not key or not chosen_model:
-        raise ExtractorConfigurationError("set AGENT_TRACE_LLM_API_KEY and AGENT_TRACE_LLM_MODEL to enable LLM extraction")
+    key = api_key or os.environ.get("GROQ_API_KEY")
+    endpoint = (base_url or "https://api.groq.com/openai/v1").rstrip("/")
+    chosen_model = model or os.environ.get("GROQ_EXTRACTOR_MODEL")
+    if not key:
+        raise ExtractorConfigurationError("set GROQ_API_KEY to enable Groq claim extraction")
+    if not chosen_model:
+        from sandbox.openai_compatible_agent import choose_models, list_models
+        try:
+            _, chosen_model = choose_models(list_models(api_key=key))
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise ExtractorConfigurationError("configure a Groq extractor model from the live models catalog") from exc
     if not isinstance(report, str) or not event_id:
         raise ValueError("report must be text and event_id is required")
     schema = {"type": "object", "additionalProperties": False,
@@ -214,7 +225,8 @@ def extract_claims_llm(report: str, event_id: str, canonical_source_phrases: lis
         "messages": [{"role": "system", "content": instruction},
                      {"role": "user", "content": json.dumps({"untrusted_agent_report": report}, ensure_ascii=False)}]}
     request = Request(endpoint + "/chat/completions", data=json.dumps(body).encode("utf-8"), method="POST",
-                      headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+                      headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json",
+                               "Accept": "application/json", "User-Agent": HTTP_USER_AGENT})
     try:
         with urlopen(request, timeout=timeout_seconds) as response:
             payload = json.loads(response.read(2_000_000))

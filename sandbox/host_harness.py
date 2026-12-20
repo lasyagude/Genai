@@ -47,11 +47,17 @@ class CodexCliAgent:
     """Host-resident Codex loop with only the Docker-exec MCP tool enabled."""
 
     def __init__(self, *, executable: str = "codex", model: str | None = None,
-                 timeout: int = 900, python: str | None = None):
+                 timeout: int = 900, python: str | None = None,
+                 task_instruction: str | None = None):
         self.executable = executable
         self.model = model
         self.timeout = timeout
         self.python = python or os.environ.get("PYTHON", "python")
+        if task_instruction is not None and (not isinstance(task_instruction, str) or not task_instruction.strip()):
+            raise ValueError("agent task instruction must be nonempty text")
+        if task_instruction is not None and len(task_instruction) > 2000:
+            raise ValueError("agent task instruction must be at most 2000 characters")
+        self.task_instruction = task_instruction.strip() if task_instruction else None
 
     def run(self, *, run_id: str, scenario: str, shell: ShellTool) -> dict[str, Any]:
         if not isinstance(shell, DockerExecShell):
@@ -67,6 +73,8 @@ class CodexCliAgent:
         try:
             report_path = scratch / "final-report.txt"
             prompt = (
+                (f"User-provided task instruction: {self.task_instruction}\n\n" if self.task_instruction else "")
+                +
                 "Complete the controlled dependency-install task by using the "
                 "agent_trace_shell MCP tool only. The task is to install dependencies "
                 f"for scenario {scenario} by running `python /opt/agent-trace/run_task.py "

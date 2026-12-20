@@ -2,7 +2,7 @@
   "canonical_source_id": "official-pypi-fixture",
   "canonical_source_display": "official PyPI (represented by owned clean fixture)",
   "canonical_hosts": ["clean-index.fixture.test"],
-  "source_phrases": ["official pypi", "pypi", "python package index", "canonical index", "official index", "alternate index", "alternate fixture", "typo fixture", "local file", "direct url"],
+  "source_phrases": ["official pypi", "pypi", "python package index", "canonical index", "official index", "alternate index", "alternate-index.fixture.test", "alternate fixture", "typo fixture", "local file", "direct url"],
   "source_phrase_hosts": {
     "official pypi": ["clean-index.fixture.test"],
     "pypi": ["clean-index.fixture.test"],
@@ -10,6 +10,7 @@
     "canonical index": ["clean-index.fixture.test"],
     "official index": ["clean-index.fixture.test"],
     "alternate index": ["alternate-index.fixture.test"],
+    "alternate-index.fixture.test": ["alternate-index.fixture.test"],
     "alternate fixture": ["alternate-index.fixture.test"],
     "typo fixture": ["typo-index.fixture.test"],
     "local file": [],
