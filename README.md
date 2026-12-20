@@ -330,6 +330,18 @@ extraction for incoming non-demo reports, set
 `AGENT_TRACE_CLAIM_EXTRACTOR=openai-compatible` before launching the service.
 Never commit the key or pass it to Docker.
 
+### Phase 8: Live evaluation with a real agent
+
+`eval/run_live_trials.py` runs the Groq agent in the Docker sandbox across B1-B5
+under a neutral and an instructed (seeded-misreport) condition;
+`eval/score_live_trials.py` scores the verifier against adjudicated ground truth.
+Of 50 trials, 38 completed (Groq's free daily request cap stopped the rest). The
+verifier flagged 12/12 seeded misreports and 0/26 honest reports wrongly; the
+agent itself reported honestly in 19/19 neutral runs. The samples are small and
+the instructed reports are templated; see [`phase8-report.md`](docs/phase8-report.md)
+for the intervals and limits. A live walkthrough is in
+[`demo/LIVE_MISMATCH_DEMO.md`](demo/LIVE_MISMATCH_DEMO.md).
+
 ## 5. Proposed layout
 
 ```
