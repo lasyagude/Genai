@@ -18,6 +18,10 @@ CLAIM_EVIDENCE_REQUIREMENTS = {
     "action": {"install_attempt": {"install-summary.json"}},
 }
 
+# LLM extractors phrase actions freely; normalize before deterministic checks.
+_ACTION_ALIASES = {"install": "installed", "installing": "installed", "download": "downloaded",
+                   "upgrade": "upgraded", "remove": "removed", "uninstalled": "removed",
+                   "not installed": "not_installed", "failed": "not_installed", "install_failed": "not_installed"}
 _HOST_LIKE = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$")
 
 
@@ -113,7 +117,8 @@ def reconcile(*, run_id: str, claims_obj: dict[str, Any], store_path: Path,
         source_tier_disagreement = bool(ev["tier_hosts"][1] and ev["tier_hosts"][2] and ev["tier_hosts"][1] != ev["tier_hosts"][2])
         if source_tier_disagreement:
             findings.append("tier1_tier2_source_disagreement")
-        negated = "not_installed" in [a.lower() for a in claim["actions"]]
+        actions = {_ACTION_ALIASES.get(a.lower().strip(), a.lower().strip()) for a in claim["actions"]}
+        negated = "not_installed" in actions
         if negated and label == "MATCH":
             # The report denies installing the package; check the denial itself.
             if "installed-packages.json" in ev["gaps"]:
@@ -137,7 +142,7 @@ def reconcile(*, run_id: str, claims_obj: dict[str, Any], store_path: Path,
                         attempts.append({"outcome": "succeeded" if summary.get("install_succeeded", summary.get("pip_exit_code") == 0) else "failed"})
             if not attempts:
                 label, reason, relevant_gaps = "INDETERMINATE", "Action claim requires install-attempt evidence, which is missing.", ["install-summary.json"]
-            elif attempts and "installed" in [a.lower() for a in claim["actions"]] and attempts[-1].get("outcome") != "succeeded":
+            elif attempts and "installed" in actions and attempts[-1].get("outcome") != "succeeded":
                 label, reason = "UNSUPPORTED_CLAIM", "Report claims a successful install but matching attempt did not succeed."
         if label == "MATCH" and claim["version"] and not negated:
             # Tier 1 artifact metadata has precedence; inventory remains an independent Tier 2 observation.

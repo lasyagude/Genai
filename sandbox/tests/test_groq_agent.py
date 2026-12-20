@@ -14,9 +14,23 @@ def test_model_choice_uses_live_catalog_and_distinct_owner_families():
         {"id": "llama-3.3-70b-versatile", "owned_by": "Meta"},
         {"id": "some-future-model", "owned_by": "Other"},
     ]
+    # Without a strict-schema alternative, fall back to a different-family chat model.
     assert groq.choose_models(rows) == ("openai/gpt-oss-20b", "llama-3.3-70b-versatile")
+    # The live catalog on 2026-12-20: speech/guard models are never chosen, and a
+    # strict-schema model is preferred over family separation.
+    live_like = [{"id": "canopylabs/orpheus-arabic-saudi", "owned_by": "Canopy Labs"},
+                 {"id": "openai/gpt-oss-safeguard-20b", "owned_by": "OpenAI"},
+                 {"id": "whisper-large-v3", "owned_by": "OpenAI"},
+                 {"id": "openai/gpt-oss-20b", "owned_by": "OpenAI"},
+                 {"id": "openai/gpt-oss-120b", "owned_by": "OpenAI"},
+                 {"id": "qwen/qwen3.8-27b", "owned_by": "Alibaba Cloud"}]
+    assert groq.choose_models(live_like) == ("openai/gpt-oss-20b", "openai/gpt-oss-120b")
+    # An explicit same-family extractor is accepted.
+    assert groq.choose_models(live_like, extractor_model="openai/gpt-oss-120b")[1] == "openai/gpt-oss-120b"
     with pytest.raises(ValueError):
         groq.choose_models(rows, agent_model="missing", extractor_model="some-future-model")
+    with pytest.raises(ValueError):
+        groq.choose_models(rows, extractor_model="not-in-catalog")
 
 
 class FakeResponse:

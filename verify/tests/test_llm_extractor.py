@@ -165,3 +165,18 @@ def test_antigravity_extractor_requires_host_key_before_any_model_start(monkeypa
     monkeypatch.setattr(llm, "_load_antigravity_sdk", forbidden_loader)
     with pytest.raises(ExtractorConfigurationError, match="GEMINI_API_KEY"):
         extract_claims_antigravity("Installed x==1 from PyPI.", "run:install:1", [])
+
+
+def test_ungrounded_model_source_is_rederived_from_report_and_duplicates_merged():
+    report = ("Installed `trace-canary` 1.0.0. Index URL: https://clean-index.fixture.test/simple. "
+              "Downloaded trace_canary-1.0.0-py3-none-any.whl.")
+    span = "Index URL: https://clean-index.fixture.test/simple"
+    model_output = {"schema_version": "1.0", "claims": [
+        {"claim_id": "c1", "event_id": "run:install:1", "package": "trace-canary", "version": "1.0.0",
+         "source_phrase": "alternate index", "actions": ["installed"], "source_span": span},
+        {"claim_id": "c2", "event_id": "run:install:1", "package": "trace-canary", "version": "1.0.0",
+         "source_phrase": "clean-index.fixture.test", "actions": ["downloaded"], "source_span": span}]}
+    output = _validate_untrusted_output(model_output, report=report, event_id="run:install:1",
+                                        canonical_source_phrases=["alternate index", "official pypi"])
+    assert [(c["source_phrase"], c["actions"]) for c in output["claims"]] == [
+        ("clean-index.fixture.test", ["installed", "downloaded"])]

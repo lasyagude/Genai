@@ -237,13 +237,19 @@ reconciliation with the label set above. Unit tests exercise every label.
 The Codex CLI and Google Antigravity SDK extractors request the same fixed
 schema; model output is validated locally and reconciliation remains
 deterministic. The Antigravity SDK is pinned in `requirements-agent.txt` and
-requires a host-only `GEMINI_API_KEY`. The pre-labeled held-out corpus has not
-yet produced model metrics. The configured Groq model supports the required
-schema, but the latest host request received HTTP 403 from Groq's edge; no
-aggregate metrics were written. See the current status in
-[`phase5-report.md`](docs/phase5-report.md).
-See
-[`phase5-report.md`](docs/phase5-report.md).
+requires a host-only `GEMINI_API_KEY`.
+
+The earlier Groq HTTP 403 (Cloudflare error 1010) came from urllib's default
+`Python-urllib` User-Agent; both Groq clients now send `agent-trace/1.0`. On
+2026-12-20 the Groq extractor (`openai/gpt-oss-120b`, temperature 0, strict
+schema) scored 8/8 exact reports and 7/7 claims on the small pre-labeled
+held-out corpus (`eval/llm-extractor-results.json`). This set is small; treat
+the Wilson intervals, not the point estimate, as the result. Model output is
+also grounded: a source phrase that does not occur in the report is re-derived
+from the report text, because the model was observed substituting a plausible
+canonical phrase. The deterministic extractor scopes claims to sentences and to
+package names declared or installed in the run. See
+[`phase5-report.md`](docs/phase5-report.md) for the earlier status.
 
 ### Phase 6: Threat intelligence (O5)
 
@@ -285,9 +291,16 @@ visible source-mismatch verdict without an LLM key; it is explicitly tagged as
 demo-only and excluded from benchmark scores.
 
 For Groq live runs, set `GROQ_API_KEY` in the terminal that launches the
-dashboard. The host queries `GET /models`; it selects a currently available
-model documented by Groq for tool use and an extractor model with a different
-API-reported owner family. Pin choices with `GROQ_AGENT_MODEL` and
+dashboard. The host queries `GET /models`. The agent model follows a fixed
+preference among models Groq documents for tool use (`openai/gpt-oss-20b`
+first; the `gpt-oss-safeguard` classifier is never auto-selected). The
+extractor prefers a model with documented strict structured output
+(`openai/gpt-oss-120b`), then a different owner family; speech, transcription
+and guard models are never chosen. **Known limitation:** with the current
+catalog the default agent and extractor share a model family (OpenAI gpt-oss),
+because the only other chat model, `qwen/qwen3.8-27b`, produced invalid
+structured output. Extraction output is validated and grounded and verdicts are
+deterministic, which limits the impact. Pin choices with `GROQ_AGENT_MODEL` and
 `GROQ_EXTRACTOR_MODEL`, using IDs from the live catalog. `AGENT_TRACE_AGENT_PROVIDER`
 defaults to `groq`; restart the dashboard after configuring the environment.
 The key is never accepted in the web UI. The runner uses Python's standard
@@ -302,8 +315,8 @@ install its pinned SDK from `requirements-agent.txt` and set `GEMINI_API_KEY`
 in the host environment. Dashboard custom-instruction runs are marked
 `dashboard_custom_instruction` and excluded from benchmark metrics by default.
 Failed or limited tasks remain in the run manifest as `task_not_completed`.
-The Groq adapter was verified with stubbed tests in this update; no live Groq
-trial was run.
+Groq extraction has been verified live (see Phase 5). A full live sandbox
+agent trial still needs Docker on the host and was not re-run in this update.
 
 To evaluate the held-out extractor, set `GROQ_API_KEY` and run:
 

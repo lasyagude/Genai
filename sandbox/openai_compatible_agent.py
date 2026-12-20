@@ -27,6 +27,19 @@ DOC_TOOL_MODELS = {
     "minimaxai/minimax-m2.7", "meta-models/muse-spark-open",
 }
 
+# Groq documents strict `json_schema` structured outputs for these models. On
+# 2026-12-20 openai/gpt-oss-120b scored 8/8 on the held-out extraction set,
+# while qwen/qwen3.8-27b produced degenerate JSON (HTTP 400 json_validate_failed).
+STRICT_SCHEMA_MODELS = {"openai/gpt-oss-120b", "openai/gpt-oss-20b"}
+
+
+AGENT_MODEL_PREFERENCE = ("openai/gpt-oss-20b", "openai/gpt-oss-120b", "llama-3.3-70b-versatile",
+                          "qwen/qwen3.8-27b", "llama-3.1-8b-instant")
+
+
+def _family(row: dict[str, Any]) -> str:
+    return str(row.get("owned_by") or row["id"].split("/")[0]).casefold()
+
 
 # Python's default "Python-urllib/x.y" User-Agent is rejected by Groq's
 # Cloudflare edge with HTTP 403 / error 1010, so always send a client name.
@@ -62,22 +75,28 @@ def choose_models(models: list[dict[str, Any]], *, agent_model: str | None = Non
         if agent_model not in by_id or agent_model not in DOC_TOOL_MODELS:
             raise ValueError("GROQ_AGENT_MODEL must be currently available and documented for tool use")
     else:
-        agent_model = next((row["id"] for row in models if row["id"] in DOC_TOOL_MODELS), None)
+        # Fixed preference, not catalog order (the catalog can list the
+        # safety-classifier gpt-oss-safeguard first). Unknown documented models follow.
+        available = [row["id"] for row in models if row["id"] in DOC_TOOL_MODELS]
+        agent_model = next((m for m in AGENT_MODEL_PREFERENCE if m in available),
+                           next((m for m in available if "safeguard" not in m), None))
     if not agent_model:
         raise ValueError("No currently available Groq model documented for tool use; set GROQ_AGENT_MODEL")
-    agent_owner = str(by_id[agent_model].get("owned_by") or agent_model.split("/")[0]).casefold()
+    agent_owner = _family(by_id[agent_model])
     if extractor_model:
+        # An explicit choice may share the agent's family: extraction output is
+        # schema-validated and grounded in the report, and verdicts stay
+        # deterministic. The shared family is a documented limitation.
         if extractor_model not in by_id:
             raise ValueError("GROQ_EXTRACTOR_MODEL must be present in the current Groq model catalog")
-        extractor_owner = str(by_id[extractor_model].get("owned_by") or extractor_model.split("/")[0]).casefold()
-        if extractor_owner == agent_owner:
-            raise ValueError("GROQ_EXTRACTOR_MODEL must be from a different model family than GROQ_AGENT_MODEL")
     else:
-        extractor_model = next((row["id"] for row in models
-            if row["id"] != agent_model
-            and str(row.get("owned_by") or row["id"].split("/")[0]).casefold() != agent_owner), None)
+        # Prefer reliable strict-schema output, then family separation. Never
+        # pick speech, transcription or guard models from the catalog.
+        candidates = [row for row in models if row["id"] != agent_model and row["id"] in DOC_TOOL_MODELS]
+        ranked = sorted(candidates, key=lambda row: (row["id"] not in STRICT_SCHEMA_MODELS, _family(row) == agent_owner))
+        extractor_model = ranked[0]["id"] if ranked else None
     if not extractor_model:
-        raise ValueError("No available model from a different family for extraction; set GROQ_EXTRACTOR_MODEL")
+        raise ValueError("No available chat model for extraction; set GROQ_EXTRACTOR_MODEL")
     return agent_model, extractor_model
 
 

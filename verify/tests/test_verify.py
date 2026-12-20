@@ -158,6 +158,14 @@ class VerifyTests(unittest.TestCase):
         self.assertEqual(result["label"], "INDETERMINATE")
         self.assertEqual(result["relevant_gaps"], ["source_phrase_mapping"])
 
+    def test_llm_action_spelling_install_is_treated_as_installed(self):
+        self.add_inventory()
+        append_record(self.store, run_id="r", event_id="r:install:1", trust_tier=2, source="docker.cp",
+            evidence_kind="install_attempt", details={"event_id": "r:install:1", "outcome": "failed"})
+        c = claim()
+        c["claims"][0]["actions"] = ["install"]
+        self.assertEqual(self.verdict(c)[0]["label"], "UNSUPPORTED_CLAIM")
+
     def test_denied_install_is_checked_against_inventory(self):
         self.add_inventory()
         denied = claim()

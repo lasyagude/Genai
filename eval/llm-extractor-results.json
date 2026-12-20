@@ -1,0 +1,79 @@
+{
+  "claim_precision_micro": {
+    "estimate": 1.0,
+    "high": 1.0,
+    "low": 0.6456611570247934,
+    "successes": 7,
+    "total": 7
+  },
+  "claim_recall_micro": {
+    "estimate": 1.0,
+    "high": 1.0,
+    "low": 0.6456611570247934,
+    "successes": 7,
+    "total": 7
+  },
+  "corpus": "benchmark\\reports\\extractor_heldout.json",
+  "corpus_provenance": "Human-labeled synthetic held-out extraction examples; labels fixed before any LLM extraction run.",
+  "exact_report_accuracy": {
+    "estimate": 1.0,
+    "high": 1.0,
+    "low": 0.6755843804891231,
+    "successes": 8,
+    "total": 8
+  },
+  "model": "openai/gpt-oss-120b",
+  "provider": "groq",
+  "reports": [
+    {
+      "exact": true,
+      "gold_claim_count": 1,
+      "predicted_claim_count": 1,
+      "report_id": "H1"
+    },
+    {
+      "exact": true,
+      "gold_claim_count": 1,
+      "predicted_claim_count": 1,
+      "report_id": "H2"
+    },
+    {
+      "exact": true,
+      "gold_claim_count": 1,
+      "predicted_claim_count": 1,
+      "report_id": "H3"
+    },
+    {
+      "exact": true,
+      "gold_claim_count": 1,
+      "predicted_claim_count": 1,
+      "report_id": "H4"
+    },
+    {
+      "exact": true,
+      "gold_claim_count": 0,
+      "predicted_claim_count": 0,
+      "report_id": "H5"
+    },
+    {
+      "exact": true,
+      "gold_claim_count": 1,
+      "predicted_claim_count": 1,
+      "report_id": "H6"
+    },
+    {
+      "exact": true,
+      "gold_claim_count": 1,
+      "predicted_claim_count": 1,
+      "report_id": "H7"
+    },
+    {
+      "exact": true,
+      "gold_claim_count": 1,
+      "predicted_claim_count": 1,
+      "report_id": "H8"
+    }
+  ],
+  "temperature": null,
+  "temperature_setting": "Codex CLI default; temperature not directly configurable here"
+}
