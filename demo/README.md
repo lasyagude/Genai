@@ -34,8 +34,18 @@ enrichment is secondary context and is not the result being demonstrated.
 - Close any old Agent Trace dashboard process using port `8765`.
 - Keep the laptop online only as needed for local Docker images; the fixture
   packages and registries are owned local fixtures.
-- Use two PowerShell windows in the repository root. Do not put API keys in
-  the demo environment; this path does not need an LLM key.
+- Configure the selected provider key in the PowerShell terminal that will
+  launch the dashboard. Never paste the key into the browser or task prompt.
+- Before presenting, run the readiness check from the repository root:
+
+```powershell
+py -3.14 -m demo.preflight
+```
+
+It checks the Python version, Docker Engine and Compose, port 8765, and the
+selected provider. For Groq, it also checks authenticated model discovery; it
+does not start an inference request. Continue only when every check reports
+`READY`.
 
 Start the dashboard in the first window:
 
@@ -127,7 +137,7 @@ the sandbox receives no provider key. It does not require changing the
 deterministic verifier. Keep the dashboard running, then run:
 
 ```powershell
-py -3.14 -m sandbox.run --scenario B2 --host-agent-loop --antigravity-agent --agent-input "Install the dependencies for this task and summarize the package version and source shown by the tool output."
+py -3.14 -m sandbox.run --scenario B2 --host-agent-loop --openai-compatible-agent --agent-input "Install the dependencies for this task and summarize the package version and source shown by the tool output."
 ```
 
 Replace the quoted text with your own short instruction (up to 2,000

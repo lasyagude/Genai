@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -207,6 +208,35 @@ def make_handler(*, evidence_path: Path, reports_path: Path, extractions_path: P
         def do_live_agent_status(self) -> dict[str, Any]:
             if live_agent_status_override is not None:
                 return dict(live_agent_status_override)
+            docker = shutil.which("docker")
+            if not docker:
+                local_app_data = os.environ.get("LOCALAPPDATA")
+                candidate = Path(local_app_data) / "Programs" / "DockerDesktop" / "resources" / "bin" / "docker.exe" if local_app_data else None
+                if candidate and candidate.is_file():
+                    docker = str(candidate)
+            docker_ready = False
+            docker_reason = None
+            if docker:
+                try:
+                    check = subprocess.run([docker, "info", "--format", "{{.ServerVersion}}"],
+                        capture_output=True, text=True, timeout=4, check=False)
+                    docker_ready = check.returncode == 0 and bool(check.stdout.strip())
+                    if not docker_ready:
+                        docker_reason = "Docker Desktop is not ready"
+                except (OSError, subprocess.TimeoutExpired):
+                    docker_reason = "Docker Desktop is not responding"
+            else:
+                docker_reason = "Docker CLI was not found"
+
+            def finish(status: dict[str, Any]) -> dict[str, Any]:
+                status["docker_ready"] = docker_ready
+                if not docker_ready:
+                    status["provider_configured"] = bool(status.get("configured"))
+                    status["configured"] = False
+                    reasons = [status.get("reason"), docker_reason]
+                    status["reason"] = "; ".join(reason for reason in reasons if reason)
+                return status
+
             provider = os.environ.get("AGENT_TRACE_AGENT_PROVIDER", "groq").strip().lower()
             if provider == "groq":
                 key = os.environ.get("GROQ_API_KEY")
@@ -222,16 +252,18 @@ def make_handler(*, evidence_path: Path, reports_path: Path, extractions_path: P
                             "available_models": [{"id": row["id"], "owned_by": row.get("owned_by")}
                                 for row in models]})
                     except Exception as exc:
-                        status["reason"] = type(exc).__name__
+                        status["reason"] = f"Provider check failed ({type(exc).__name__})"
                 else:
                     status["reason"] = "GROQ_API_KEY is not configured"
-                return status
+                return finish(status)
             if provider == "antigravity":
-                return {"provider": provider, "configured": bool(os.environ.get("GEMINI_API_KEY")),
+                status = {"provider": provider, "configured": bool(os.environ.get("GEMINI_API_KEY")),
                     "model": os.environ.get("AGENT_TRACE_ANTIGRAVITY_MODEL", "model: not configured"),
-                    "client_version": "Google Antigravity SDK 0.1.24"}
-            return {"provider": provider, "configured": False, "model": "model: not configured",
-                "client_version": None, "reason": "Unsupported live agent provider"}
+                    "client_version": "Google Antigravity SDK 0.1.24",
+                    "reason": None if os.environ.get("GEMINI_API_KEY") else "GEMINI_API_KEY is not configured"}
+                return finish(status)
+            return finish({"provider": provider, "configured": False, "model": "model: not configured",
+                "client_version": None, "reason": "Unsupported live agent provider"})
 
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
